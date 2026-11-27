@@ -117,6 +117,9 @@ const (
 	modeList mode = iota
 	modeConfig
 	modeAddRepo
+	// modeNewSession is the list with n's prompt open, for the name of a
+	// new Claude session.
+	modeNewSession
 )
 
 type model struct {
@@ -159,6 +162,11 @@ type model struct {
 	// notice is a passing note in the footer, such as "no claude session
 	// for #142", cleared by the next key press.
 	notice string
+
+	// n's prompt: the name typed so far, and the repo the new session
+	// starts in.
+	sessionInput textinput.Model
+	sessionRepo  string
 
 	mode      mode
 	cfgCursor int
@@ -502,6 +510,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice, m.actionErr = msg.notice, msg.err
 		return m, afterOpening()
 
+	case checkoutMsg:
+		if msg.dir == "" {
+			m.notice = fmt.Sprintf("found no checkout of %s on this machine", msg.repo)
+			return m, nil
+		}
+		return m.startSession(msg.dir, msg.name)
+
 	case suggestMsg:
 		repoRows := len(m.configRows())
 		m.suggestLoading = false
@@ -522,6 +537,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfig(msg)
 		case modeAddRepo:
 			return m.updateAddRepo(msg)
+		case modeNewSession:
+			return m.updateNewSession(msg)
 		}
 
 		m.notice = ""
@@ -577,11 +594,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "s":
+			m.copied, m.actionErr = false, nil
 			if m.experimental.ClaudeSessions {
-				m.copied, m.actionErr = false, nil
 				return m.openSession()
 			}
+			return m, nil
+
+		case "n":
 			m.copied, m.actionErr = false, nil
+			if m.experimental.ClaudeSessions {
+				return m.promptNewSession()
+			}
 			return m, nil
 
 		case "o":
@@ -650,7 +673,7 @@ func (m model) emptyText(all bool) string {
 }
 
 func (m model) View() string {
-	if m.mode != modeList {
+	if m.mode == modeConfig || m.mode == modeAddRepo {
 		return m.viewConfig()
 	}
 
@@ -688,6 +711,9 @@ func (m model) View() string {
 	case m.notice != "":
 		status = timestampStyle.Render(m.notice)
 	}
+	if m.mode == modeNewSession {
+		status = itemStyle.Render("new claude session in " + github.PR{Repo: m.sessionRepo}.ShortRepo() + ": " + m.sessionInput.View())
+	}
 	footer.WriteString("\n" + status)
 	timestamp := ""
 	switch {
@@ -699,9 +725,15 @@ func (m model) View() string {
 	footer.WriteString("\n" + timestamp)
 	keys := []string{"←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open"}
 	if m.experimental.ClaudeSessions {
-		keys = append(keys, "s", "claude")
+		keys = append(keys, "s", "claude", "n", "new")
 	}
 	keys = append(keys, "r", "refresh", "c", "config")
+	if m.mode == modeNewSession {
+		keys = []string{"enter", "start", "esc", "cancel"}
+		if len(m.repos) > 1 {
+			keys = []string{"enter", "start", "tab", "next repo", "esc", "cancel"}
+		}
+	}
 	footer.WriteString("\n\n" + hints(keys...))
 
 	return m.renderHeader() + "\n" + body + "\n" + footer.String()
@@ -816,6 +848,11 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 	ti.CharLimit = 200
 	ti.Width = 40
 
+	si := textinput.New()
+	si.Placeholder = "name it, or leave empty"
+	si.CharLimit = 100
+	si.Width = 40
+
 	saved := slices.Clone(repos)
 	if firstRun {
 		saved = nil
@@ -830,6 +867,7 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 		spinner:      sp,
 		firstRun:     firstRun,
 		sessionIndex: claude.NewIndex(),
+		sessionInput: si,
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).

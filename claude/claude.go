@@ -90,31 +90,71 @@ func NewIndex() *Index {
 func (ix *Index) Links() map[PRKey][]Session {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	ix.scan()
 
 	links := map[PRKey][]Session{}
-	dir, err := ConfigDir()
-	if err != nil {
-		return links
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "projects", "*", "*.jsonl"))
-	for _, path := range paths {
-		t := ix.files[path]
-		if t == nil {
-			t = &transcript{sessionID: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
-			ix.files[path] = t
-		}
-		if err := t.update(path); err != nil {
-			continue
-		}
+	for _, t := range ix.files {
 		for _, pr := range t.prs {
 			links[pr] = append(links[pr], Session{ID: t.sessionID, Dir: t.dir, Updated: t.updated})
 		}
 	}
-	for pr, sessions := range links {
-		sort.SliceStable(sessions, func(a, b int) bool { return sessions[a].Updated.After(sessions[b].Updated) })
-		links[pr] = sessions
+	for _, sessions := range links {
+		sort.Slice(sessions, func(a, b int) bool {
+			if !sessions[a].Updated.Equal(sessions[b].Updated) {
+				return sessions[a].Updated.After(sessions[b].Updated)
+			}
+			return sessions[a].ID < sessions[b].ID
+		})
 	}
 	return links
+}
+
+// Dirs returns the directories sessions ran in, the most recently used
+// first.
+func (ix *Index) Dirs() []string {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.scan()
+
+	latest := map[string]time.Time{}
+	for _, t := range ix.files {
+		if t.dir != "" && t.updated.After(latest[t.dir]) {
+			latest[t.dir] = t.updated
+		}
+	}
+	dirs := make([]string, 0, len(latest))
+	for d := range latest {
+		dirs = append(dirs, d)
+	}
+	sort.Slice(dirs, func(a, b int) bool { return latest[dirs[a]].After(latest[dirs[b]]) })
+	return dirs
+}
+
+// scan brings every transcript up to date, and forgets transcripts that are
+// gone or cannot be read. ix.mu must be held.
+func (ix *Index) scan() {
+	dir, err := ConfigDir()
+	if err != nil {
+		return
+	}
+	paths, _ := filepath.Glob(filepath.Join(dir, "projects", "*", "*.jsonl"))
+	seen := map[string]bool{}
+	for _, path := range paths {
+		t := ix.files[path]
+		if t == nil {
+			t = &transcript{sessionID: strings.TrimSuffix(filepath.Base(path), ".jsonl")}
+		}
+		if t.update(path) != nil {
+			continue
+		}
+		ix.files[path] = t
+		seen[path] = true
+	}
+	for path := range ix.files {
+		if !seen[path] {
+			delete(ix.files, path)
+		}
+	}
 }
 
 // update reads what was appended to the transcript at path since the last

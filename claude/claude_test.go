@@ -105,6 +105,21 @@ func TestLinksAreNewestSessionFirst(t *testing.T) {
 	}
 }
 
+func TestDirsAreNewestFirst(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	older := writeTranscript(t, "-work-old", "a", `{"type":"user","cwd":"/work/old"}`+"\n")
+	writeTranscript(t, "-work-new", "b", `{"type":"user","cwd":"/work/new"}`+"\n")
+	writeTranscript(t, "-nowhere", "c", `{"type":"system"}`+"\n")
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(older, past, past); err != nil {
+		t.Fatal(err)
+	}
+	got := NewIndex().Dirs()
+	if len(got) != 2 || got[0] != "/work/new" || got[1] != "/work/old" {
+		t.Fatalf("dirs = %v, want /work/new then /work/old", got)
+	}
+}
+
 func TestRunningKeepsOnlySessionsInATerminal(t *testing.T) {
 	orig := run
 	t.Cleanup(func() { run = orig })

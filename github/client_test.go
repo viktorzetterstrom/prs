@@ -1,6 +1,9 @@
 package github
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +144,27 @@ func TestFormatStackForSlack(t *testing.T) {
 		"2. `(+20/-2)` [#6](u6) Middle"
 	if got := FormatStackForSlack(layers); got != want {
 		t.Errorf("stack slack =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestCheckoutFindsTheRootAndRepo(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@github.com:Acme/Thing.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	sub := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gotRoot, repo := Checkout(sub)
+	want, _ := filepath.EvalSymlinks(root)
+	if got, _ := filepath.EvalSymlinks(gotRoot); got != want || repo != "Acme/Thing" {
+		t.Fatalf("Checkout = %q %q, want %q Acme/Thing", gotRoot, repo, want)
+	}
+	if r, repo := Checkout(t.TempDir()); r != "" || repo != "" {
+		t.Fatalf("a directory outside git should give nothing, got %q %q", r, repo)
 	}
 }
 

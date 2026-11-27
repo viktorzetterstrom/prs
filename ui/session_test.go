@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/claude"
 	"github.com/viktorzetterstrom/prs/github"
@@ -182,6 +185,165 @@ func TestSOutsideGhosttyResumesASavedSessionHere(t *testing.T) {
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	if cmd == nil || m.notice != "" || m.actionErr != nil {
 		t.Fatalf("s should hand the terminal to claude: cmd=%v notice=%q err=%v", cmd != nil, m.notice, m.actionErr)
+	}
+}
+
+// newSessionModel has two repos with a PR each, Claude sessions on, and
+// checkouts only for a/two, at /work/two, where a past session ran.
+func newSessionModel(t *testing.T) model {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-work-two")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(`{"type":"user","cwd":"/work/two"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := checkoutOf
+	t.Cleanup(func() { checkoutOf = orig })
+	checkoutOf = func(d string) (string, string) {
+		if d == "/work/two" {
+			return "/work/two", "A/Two"
+		}
+		return "", ""
+	}
+	m := newTestModel(t, []string{"a/one", "a/two"}, "")
+	m.experimental.ClaudeSessions = true
+	m, _ = send(m, refreshMsg{prs: []github.PR{
+		{Number: 1, Title: "In one", Repo: "a/one", State: "OPEN"},
+		{Number: 2, Title: "In two", Repo: "a/two", State: "OPEN"},
+	}})
+	return m
+}
+
+// typeIn types s into the focused input the way a terminal sends it: a
+// space arrives as a space key that carries its rune.
+func typeIn(m model, s string) model {
+	for _, r := range s {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+		if r == ' ' {
+			msg.Type = tea.KeySpace
+		}
+		m, _ = send(m, msg)
+	}
+	return m
+}
+
+func TestNAsksForANameInTheSelectedRepo(t *testing.T) {
+	m := newSessionModel(t)
+	m, _ = send(m, key("down"), key("n"))
+	if m.mode != modeNewSession || !strings.Contains(m.View(), "new claude session in two:") {
+		t.Fatalf("n should ask for a name, in the selected PR's repo:\n%s", m.View())
+	}
+	if !strings.Contains(m.View(), "tab next repo") {
+		t.Errorf("with two repos tab should be offered:\n%s", m.View())
+	}
+	m, _ = send(m, key("tab"))
+	if !strings.Contains(m.View(), "new claude session in one:") {
+		t.Fatalf("tab should move to the next repo:\n%s", m.View())
+	}
+	m, _ = send(m, key("esc"))
+	if m.mode != modeList || strings.Contains(m.View(), "new claude session") {
+		t.Fatalf("esc should close the prompt:\n%s", m.View())
+	}
+}
+
+func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
+	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
+	m, _ = send(m, key("down"), key("n"))
+	m = typeIn(m, "it's NOTO-1")
+	m, cmd := send(m, key("enter"))
+	if m.mode != modeList || cmd == nil {
+		t.Fatal("enter should close the prompt and look for the checkout")
+	}
+	m, cmd = send(m, cmd())
+	if cmd == nil {
+		t.Fatalf("a found checkout should start the session: notice=%q", m.notice)
+	}
+	cmd()
+	if len(*scripts) != 1 {
+		t.Fatalf("expected one script, got %v", *scripts)
+	}
+	s := (*scripts)[0]
+	for _, want := range []string{`initial working directory:"/work/two"`, `initial input:"claude --name 'it'\\''s NOTO-1'" & linefeed`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("new-tab script lacks %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestNWithoutANameStartsAPlainSession(t *testing.T) {
+	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
+	m, _ = send(m, key("down"), key("n"))
+	m, cmd := send(m, key("enter"))
+	_, cmd = send(m, cmd())
+	cmd()
+	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude" & linefeed`) {
+		t.Fatalf("an empty name should start plain claude: %v", *scripts)
+	}
+}
+
+func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
+	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
+	checkoutOf = func(d string) (string, string) {
+		switch d {
+		case "/work/two":
+			return "/work/two", "a/two"
+		case "/work/one":
+			return "/work/one", "a/one"
+		}
+		return "", ""
+	}
+	m, _ = send(m, key("n"))
+	m, cmd := send(m, key("enter"))
+	_, cmd = send(m, cmd())
+	if cmd == nil {
+		t.Fatal("a/one beside /work/two should be found")
+	}
+	cmd()
+	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial working directory:"/work/one"`) {
+		t.Fatalf("the session should start in /work/one: %v", *scripts)
+	}
+}
+
+func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
+	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
+	m, _ = send(m, key("n"))
+	m, cmd := send(m, key("enter"))
+	m, cmd = send(m, cmd())
+	if cmd != nil || len(*scripts) != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
+		t.Fatalf("no checkout should only say so:\n%s", m.View())
+	}
+}
+
+func TestNOutsideGhosttyRunsClaudeHere(t *testing.T) {
+	m := newSessionModel(t)
+	stubGhostty(t, false, "")
+	m, _ = send(m, key("down"), key("n"))
+	m, cmd := send(m, key("enter"))
+	_, cmd = send(m, cmd())
+	if cmd == nil {
+		t.Fatal("outside ghostty n should hand the terminal to claude")
+	}
+}
+
+func TestNDoesNothingWithTheFeatureOff(t *testing.T) {
+	m := newSessionModel(t)
+	m.experimental.ClaudeSessions = false
+	m, _ = send(m, key("n"))
+	if m.mode != modeList {
+		t.Fatal("n should do nothing with claude sessions off")
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	if got := shellQuote(`it's "x"`); got != `'it'\''s "x"'` {
+		t.Fatalf("shellQuote = %s", got)
 	}
 }
 

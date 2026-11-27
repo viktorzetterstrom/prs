@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,14 +158,7 @@ func (m model) openSession() (tea.Model, tea.Cmd) {
 		m.actionErr = fmt.Errorf("the session's folder is gone: %s", s.Dir)
 		return m, nil
 	}
-	cmd := exec.Command("claude", "--resume", s.ID)
-	cmd.Dir = s.Dir
-	return m, tea.ExecProcess(cmd, func(err error) tea.Msg {
-		if err != nil {
-			err = fmt.Errorf("claude: %w", err)
-		}
-		return sessionOpenedMsg{err: err}
-	})
+	return m, runHere(s.Dir, "--resume", s.ID)
 }
 
 // openInGhostty switches to the Ghostty tab a running session is in, found
@@ -184,11 +179,147 @@ func openInGhostty(s prSession, number int) tea.Cmd {
 		if _, err := os.Stat(s.Dir); err != nil {
 			return sessionOpenedMsg{err: fmt.Errorf("the session's folder is gone: %s", s.Dir)}
 		}
-		if _, err := runAppleScript(newTabScript(s.Dir, s.ID)); err != nil {
-			return sessionOpenedMsg{err: fmt.Errorf("could not open a ghostty tab: %w", err)}
-		}
-		return sessionOpenedMsg{}
+		return openTab(s.Dir, "claude --resume "+s.ID)
 	}
+}
+
+// openTab opens a Ghostty tab in dir that runs command, and reports how it
+// went.
+func openTab(dir, command string) tea.Msg {
+	if _, err := runAppleScript(newTabScript(dir, command)); err != nil {
+		return sessionOpenedMsg{err: fmt.Errorf("could not open a ghostty tab: %w", err)}
+	}
+	return sessionOpenedMsg{}
+}
+
+// runHere hands this terminal to claude, run with args in dir, and gives it
+// back to the list when Claude exits.
+func runHere(dir string, args ...string) tea.Cmd {
+	cmd := exec.Command("claude", args...)
+	cmd.Dir = dir
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		if err != nil {
+			err = fmt.Errorf("claude: %w", err)
+		}
+		return sessionOpenedMsg{err: err}
+	})
+}
+
+// checkoutMsg says where a new session in repo starts: dir, the checkout
+// findCheckout found, or "" when there is none.
+type checkoutMsg struct {
+	repo, dir, name string
+}
+
+// checkoutOf is github.Checkout; tests replace it.
+var checkoutOf = github.Checkout
+
+// findCheckout looks for a local checkout of repo, for a new session called
+// name: first the directory prs was started in, then the directories Claude
+// sessions ran in, the most recently used first, and last a directory named
+// after the repo beside each of those, since repos tend to be cloned side
+// by side. Each is asked for its git origin, which is quick and needs no
+// network.
+func findCheckout(repo, name string, ix *claude.Index) tea.Cmd {
+	return func() tea.Msg {
+		dirs := ix.Dirs()
+		if wd, err := os.Getwd(); err == nil {
+			dirs = append([]string{wd}, dirs...)
+		}
+		_, repoName, _ := strings.Cut(repo, "/")
+		var siblings []string
+		seen := map[string]bool{}
+		for _, d := range dirs {
+			root, r := checkoutOf(d)
+			if root == "" {
+				continue
+			}
+			if strings.EqualFold(r, repo) {
+				return checkoutMsg{repo: repo, dir: root, name: name}
+			}
+			if s := filepath.Join(filepath.Dir(root), repoName); !seen[s] {
+				seen[s] = true
+				siblings = append(siblings, s)
+			}
+		}
+		for _, s := range siblings {
+			if root, r := checkoutOf(s); root != "" && strings.EqualFold(r, repo) {
+				return checkoutMsg{repo: repo, dir: root, name: name}
+			}
+		}
+		return checkoutMsg{repo: repo, name: name}
+	}
+}
+
+// promptNewSession is what n does: it asks for a name for a new session,
+// in the selected PR's repo to start with.
+func (m model) promptNewSession() (tea.Model, tea.Cmd) {
+	if len(m.repos) == 0 {
+		m.notice = "track a repo first"
+		return m, nil
+	}
+	m.sessionRepo = m.repos[0]
+	if row, ok := m.selectedRow(); ok {
+		if row.stack != nil {
+			m.sessionRepo = row.stack[0].Repo
+		} else {
+			m.sessionRepo = m.cur().ordered[row.prIndex].Repo
+		}
+	}
+	m.mode = modeNewSession
+	m.sessionInput.SetValue("")
+	return m, m.sessionInput.Focus()
+}
+
+// updateNewSession handles keys while n's prompt is open: tab moves the
+// session to the next tracked repo, enter starts it, esc gives up.
+func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "esc":
+		m.mode = modeList
+		m.sessionInput.Blur()
+		return m, nil
+	case "tab":
+		i := slices.Index(m.repos, m.sessionRepo)
+		m.sessionRepo = m.repos[(i+1)%len(m.repos)]
+		return m, nil
+	case "enter":
+		m.mode = modeList
+		m.sessionInput.Blur()
+		name := strings.TrimSpace(m.sessionInput.Value())
+		if github.DemoMode {
+			m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessionRepo)
+			return m, nil
+		}
+		return m, findCheckout(m.sessionRepo, name, m.sessionIndex)
+	}
+	var cmd tea.Cmd
+	m.sessionInput, cmd = m.sessionInput.Update(msg)
+	return m, cmd
+}
+
+// startSession starts a new session in dir, named name unless that is
+// empty: in a Ghostty tab of its own, or else in this terminal.
+func (m model) startSession(dir, name string) (tea.Model, tea.Cmd) {
+	var args []string
+	if name != "" {
+		args = []string{"--name", name}
+	}
+	if !inGhostty() {
+		return m, runHere(dir, args...)
+	}
+	command := "claude"
+	if name != "" {
+		command += " --name " + shellQuote(name)
+	}
+	return m, func() tea.Msg { return openTab(dir, command) }
+}
+
+// shellQuote quotes s as one word for the shell the new tab runs.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // appleString quotes s as an AppleScript string literal.
@@ -216,11 +347,11 @@ return "missing"`
 }
 
 // newTabScript opens a Ghostty tab in dir, in the front window or a new one
-// if there is none, and types the command that resumes session id into its
-// shell, so the shell is left behind when Claude exits.
-func newTabScript(dir, id string) string {
+// if there is none, and types command into its shell, so the shell is left
+// behind when the command exits.
+func newTabScript(dir, command string) string {
 	cfg := `{initial working directory:` + appleString(dir) +
-		`, initial input:` + appleString("claude --resume "+id) + ` & linefeed}`
+		`, initial input:` + appleString(command) + ` & linefeed}`
 	return `tell application "Ghostty"
 	if (count of windows) > 0 then
 		new tab in front window with configuration ` + cfg + `

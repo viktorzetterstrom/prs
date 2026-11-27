@@ -341,7 +341,31 @@ func CurrentRepo() string {
 	if err != nil {
 		return ""
 	}
-	m := remoteRepoRe.FindStringSubmatch(strings.TrimSpace(string(out)))
+	return repoFromRemote(string(out))
+}
+
+// Checkout reports the top-level directory of the git checkout that dir is
+// in, and the OWNER/REPO of its GitHub origin. Both are "" when dir is not
+// in a checkout of a GitHub repo. It does no network call.
+func Checkout(dir string) (root, repo string) {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return "", ""
+	}
+	root = strings.TrimSpace(string(out))
+	out, err = exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return "", ""
+	}
+	if repo = repoFromRemote(string(out)); repo == "" {
+		return "", ""
+	}
+	return root, repo
+}
+
+// repoFromRemote is the OWNER/REPO of a GitHub remote URL, or "".
+func repoFromRemote(url string) string {
+	m := remoteRepoRe.FindStringSubmatch(strings.TrimSpace(url))
 	if m == nil {
 		return ""
 	}
