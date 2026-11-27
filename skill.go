@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/viktorzetterstrom/prs/claude"
 )
 
 // skillDoc is a Claude Code skill that teaches an agent the non-interactive
@@ -44,13 +46,9 @@ func runSkill(args []string, stdout io.Writer) error {
 // skillPath is where Claude Code looks for a personal skill named prs:
 // skills/prs/SKILL.md under $CLAUDE_CONFIG_DIR, which defaults to ~/.claude.
 func skillPath() (string, error) {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(home, ".claude")
+	dir, err := claude.ConfigDir()
+	if err != nil {
+		return "", err
 	}
 	return filepath.Join(dir, "skills", "prs", "SKILL.md"), nil
 }

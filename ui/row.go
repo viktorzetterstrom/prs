@@ -149,10 +149,22 @@ func stackLabel(layers []github.PR) (statusLabel, bool) {
 // rowLayout is shared by every PR row so the status labels line up in one
 // column. labelCol is where that column starts, counted from the first cell
 // after the row's 4-cell prefix (4 spaces of padding, or 2 spaces + "➤ ").
-// Titles are cut to end before it only when truncate is set.
+// labelWidth is the widest label, so session tags line up in a column after
+// the labels. Titles are cut to end before labelCol only when truncate is
+// set.
 type rowLayout struct {
-	labelCol int
-	truncate bool
+	labelCol   int
+	labelWidth int
+	truncate   bool
+}
+
+// tagCol is where session tags start: after the widest label, or in the
+// label column when no row has a label.
+func (l rowLayout) tagCol() int {
+	if l.labelWidth == 0 {
+		return l.labelCol
+	}
+	return l.labelCol + l.labelWidth + labelGap
 }
 
 // labelGap is the space between the end of the longest title and the labels.
@@ -163,8 +175,9 @@ const labelGap = 2
 // the column moves left to leave room for the widest label and titles are
 // truncated to meet it. 1 trailing cell is left as breathing room. A width of
 // zero (unknown) never truncates. Stack headers, and the indent of stack
-// layers, count towards the longest row.
-func newRowLayout(prs []github.PR, width int) rowLayout {
+// layers, count towards the longest row. tagWidth is the widest session tag,
+// which also needs room after the labels.
+func newRowLayout(prs []github.PR, width, tagWidth int) rowLayout {
 	longest, widestLabel := 0, 0
 	fit := func(rowWidth int, l statusLabel, hasLabel bool) {
 		longest = max(longest, rowWidth)
@@ -189,13 +202,16 @@ func newRowLayout(prs []github.PR, width int) rowLayout {
 		}
 	}
 	if width <= 0 {
-		return rowLayout{labelCol: longest + labelGap}
+		return rowLayout{labelCol: longest + labelGap, labelWidth: widestLabel}
 	}
 	reserve := 0
 	if widestLabel > 0 {
 		reserve = labelGap + widestLabel
 	}
-	return rowLayout{labelCol: min(longest, width-4-1-reserve) + labelGap, truncate: true}
+	if tagWidth > 0 {
+		reserve += labelGap + tagWidth
+	}
+	return rowLayout{labelCol: min(longest, width-4-1-reserve) + labelGap, labelWidth: widestLabel, truncate: true}
 }
 
 // fitTitle cuts title to end within budget cells, when the layout truncates.
@@ -225,16 +241,22 @@ func selectable(str string, selected bool) string {
 }
 
 // renderPR draws one PR line: size, number, title, then its status label in
-// the shared column. The title is truncated to end before that column.
-// indent goes in front: stackIndent for a layer of a stack, otherwise "".
-func renderPR(pr github.PR, indent string, selected bool, layout rowLayout) string {
+// the shared column and its session tag in the column after. The title is
+// truncated to end before the label column. indent goes in front:
+// stackIndent for a layer of a stack, otherwise "".
+func renderPR(pr github.PR, indent string, selected bool, layout rowLayout, tag sessionTag) string {
 	leadText, lead := prLead(pr)
 	leadText = indent + leadText
 	lead += ansi.StringWidth(indent)
 	title := fitTitle(pr.Title, layout.labelCol-labelGap-lead, layout)
 	str := leadText + title
+	width := lead + ansi.StringWidth(title)
 	if l, ok := statusLabels[pr.Status()]; ok {
-		str += labelAfter(lead+ansi.StringWidth(title), l, layout)
+		str += labelAfter(width, l, layout)
+		width = max(width+labelGap, layout.labelCol) + ansi.StringWidth(l.text)
+	}
+	if tag.text != "" {
+		str += strings.Repeat(" ", max(labelGap, layout.tagCol()-width)) + tag.style.Render(tag.text)
 	}
 	return selectable(str, selected)
 }

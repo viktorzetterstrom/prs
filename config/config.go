@@ -26,6 +26,9 @@ type Experimental struct {
 	// Stacks asks GitHub which stack each open PR belongs to, and shows
 	// the layers of a stack together with each one's position.
 	Stacks bool `json:"stacks,omitempty"`
+	// ClaudeSessions marks PRs that have a Claude Code session, and lets s
+	// open that session.
+	ClaudeSessions bool `json:"claudeSessions,omitempty"`
 }
 
 func Path() (string, error) {

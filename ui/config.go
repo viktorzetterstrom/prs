@@ -53,6 +53,11 @@ var experiments = []experiment{
 		about: "group a github stack's prs and show each one's place in it",
 		flag:  func(e *config.Experimental) *bool { return &e.Stacks },
 	},
+	{
+		name:  "claude sessions",
+		about: "mark prs that have a claude code session; s opens it in a ghostty tab",
+		flag:  func(e *config.Experimental) *bool { return &e.ClaudeSessions },
+	},
 }
 
 // applyChange persists the config and invalidates the view so the next

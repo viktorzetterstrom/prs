@@ -14,6 +14,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/viktorzetterstrom/prs/claude"
 	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
@@ -147,6 +149,17 @@ type model struct {
 	// the config screen and saved with the repo list.
 	experimental config.Experimental
 
+	// The Claude sessions feature: sessionIndex reads the session
+	// transcripts, links is the sessions linked to each PR, and running the
+	// sessions running right now, by ID. See session.go.
+	sessionIndex *claude.Index
+	links        map[claude.PRKey][]claude.Session
+	running      map[string]claude.Live
+
+	// notice is a passing note in the footer, such as "no claude session
+	// for #142", cleared by the next key press.
+	notice string
+
 	mode      mode
 	cfgCursor int
 	cfgDirty  bool
@@ -222,7 +235,11 @@ func (m *model) startFetch() tea.Cmd {
 		return nil
 	}
 	m.cur().loading = true
-	return tea.Batch(fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick)
+	cmds := []tea.Cmd{fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick}
+	if m.experimental.ClaudeSessions {
+		cmds = append(cmds, fetchSessions(m.sessionIndex))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Init only returns commands. The loading flags they correspond to are set
@@ -234,6 +251,9 @@ func (m model) Init() tea.Cmd {
 	}
 	if m.cur().loading {
 		cmds = append(cmds, fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick)
+		if m.experimental.ClaudeSessions {
+			cmds = append(cmds, fetchSessions(m.sessionIndex))
+		}
 	}
 	if m.suggestLoading {
 		cmds = append(cmds, fetchSuggestions, m.spinner.Tick)
@@ -468,6 +488,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncList()
 		return m, nil
 
+	case sessionsMsg:
+		m.links, m.running = msg.links, msg.running
+		return m, nil
+
+	case refreshSessionsMsg:
+		if !m.experimental.ClaudeSessions {
+			return m, nil
+		}
+		return m, fetchSessions(m.sessionIndex)
+
+	case sessionOpenedMsg:
+		m.notice, m.actionErr = msg.notice, msg.err
+		return m, afterOpening()
+
 	case suggestMsg:
 		repoRows := len(m.configRows())
 		m.suggestLoading = false
@@ -490,6 +524,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateAddRepo(msg)
 		}
 
+		m.notice = ""
 		key := msg.String()
 		if cursor, ok := moveCursor(key, m.cur().cursor, len(m.cur().selectable), m.pageSize()); ok {
 			m.cur().cursor = cursor
@@ -539,6 +574,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return resetCopiedMsg{}
 				})
 			}
+			return m, nil
+
+		case "s":
+			if m.experimental.ClaudeSessions {
+				m.copied, m.actionErr = false, nil
+				return m.openSession()
+			}
+			m.copied, m.actionErr = false, nil
 			return m, nil
 
 		case "o":
@@ -642,6 +685,8 @@ func (m model) View() string {
 		status = copiedStyle.Render("✓ copied to clipboard!")
 	case m.actionErr != nil:
 		status = errorStyle.Render(fmt.Sprintf("⚠ %v", m.actionErr))
+	case m.notice != "":
+		status = timestampStyle.Render(m.notice)
 	}
 	footer.WriteString("\n" + status)
 	timestamp := ""
@@ -652,7 +697,12 @@ func (m model) View() string {
 		timestamp = timestampStyle.Render(formatTimeAgo(v.lastUpdated))
 	}
 	footer.WriteString("\n" + timestamp)
-	footer.WriteString("\n\n" + hints("←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open", "r", "refresh", "c", "config"))
+	keys := []string{"←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open"}
+	if m.experimental.ClaudeSessions {
+		keys = append(keys, "s", "claude")
+	}
+	keys = append(keys, "r", "refresh", "c", "config")
+	footer.WriteString("\n\n" + hints(keys...))
 
 	return m.renderHeader() + "\n" + body + "\n" + footer.String()
 }
@@ -694,7 +744,13 @@ func (m model) renderRows() string {
 	// The layout spans every PR, not just the visible window, so the label
 	// column does not shift while scrolling.
 	v := m.cur()
-	layout := newRowLayout(v.ordered, m.width)
+	tags := make([]sessionTag, len(v.ordered))
+	widestTag := 0
+	for i, pr := range v.ordered {
+		tags[i] = m.sessionTag(pr)
+		widestTag = max(widestTag, ansi.StringWidth(tags[i].text))
+	}
+	layout := newRowLayout(v.ordered, m.width, widestTag)
 	lines := make([]string, len(v.rows))
 	selectedLine := 0
 	if v.cursor < len(v.selectable) {
@@ -712,7 +768,7 @@ func (m model) renderRows() string {
 		case row.stack != nil:
 			lines[i] = renderStackHeader(row.stack, selected, layout)
 		default:
-			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout)
+			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, tags[row.prIndex])
 		}
 	}
 
@@ -766,13 +822,14 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 	}
 
 	m := model{
-		width:       80,
-		repos:       repos,
-		savedRepos:  saved,
-		currentRepo: currentRepo,
-		input:       ti,
-		spinner:     sp,
-		firstRun:    firstRun,
+		width:        80,
+		repos:        repos,
+		savedRepos:   saved,
+		currentRepo:  currentRepo,
+		input:        ti,
+		spinner:      sp,
+		firstRun:     firstRun,
+		sessionIndex: claude.NewIndex(),
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).

@@ -37,6 +37,7 @@ Config is stored in `~/.config/prs/config.json`.
 The config screen's experimental section has opt-in features that may change or go away. Space turns one on or off.
 
 - **Stack support** asks GitHub which [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) each open PR belongs to. A stack's layers are listed together, bottom layer first, under a header row with their combined size, how many PRs the stack has and the status that most needs attention across them, such as `ci failing` before `needs review` before `draft`. Each layer starts with its position, such as `2.`, in the list and in the copied Slack line, so the layers read as a numbered list. Enter on the header copies the whole stack as the list shows it: the header's line, then each layer's.
+- **Claude sessions** marks PRs that have a [Claude Code](https://claude.com/claude-code) session with a `✻` after the status label: orange while Claude is busy in it, white while it waits for you, and dim when it is not running. Claude Code links a session to a PR when Claude opens the PR. `s` opens that session: in [Ghostty](https://ghostty.org) it switches to the session's tab, or opens a new tab that resumes it; elsewhere it resumes the session in place, and the list comes back when Claude exits. It reads Claude Code's own session files, whose format may change, so it is experimental.
 
 ## Scripts and agents
 

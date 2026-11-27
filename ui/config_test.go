@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
@@ -278,12 +279,23 @@ func TestPickerEnterConfirmsAndSpaceToggles(t *testing.T) {
 	if len(m.repos) != 2 {
 		t.Fatalf("enter must not toggle, repos=%v", m.repos)
 	}
-	// G goes to the bottom, the experimental settings; the last repo is
-	// just above them.
-	m, _ = send(m, key("c"), key("G"), key("up"), key(" "))
+	// G goes to the bottom, the last experimental setting; the last repo is
+	// just above the first one.
+	m, _ = send(m, key("c"))
+	m, _ = send(m, append(toSetting(0), key("up"), key(" "))...)
 	if len(m.repos) != 1 || m.repos[0] != "a/one" {
 		t.Fatalf("G, up, space should untrack the last repo, repos=%v", m.repos)
 	}
+}
+
+// toSetting is the keys that move the config cursor to experiments[i]: G
+// goes to the last row, the last setting, and up from there.
+func toSetting(i int) []tea.Msg {
+	msgs := []tea.Msg{key("G")}
+	for range len(experiments) - 1 - i {
+		msgs = append(msgs, key("up"))
+	}
+	return msgs
 }
 
 func TestStackSupportTogglesSavesAndRefetches(t *testing.T) {
@@ -294,7 +306,7 @@ func TestStackSupportTogglesSavesAndRefetches(t *testing.T) {
 		t.Fatalf("config should list stack support, off, under experimental:\n%s", v)
 	}
 
-	m, _ = send(m, key("G"), key(" "))
+	m, _ = send(m, append(toSetting(0), key(" "))...)
 	if !m.experimental.Stacks {
 		t.Fatal("space on stack support should turn it on")
 	}
@@ -320,7 +332,8 @@ func TestStackSupportTogglesSavesAndRefetches(t *testing.T) {
 
 func TestCursorOnASettingStaysThereWhenSuggestionsArrive(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	m, _ = send(m, key("c"), key("G"))
+	m, _ = send(m, key("c"))
+	m, _ = send(m, toSetting(0)...)
 	m, _ = send(m, suggestMsg{repos: []string{"a/sug1", "a/sug2"}})
 	m, _ = send(m, key(" "))
 	if !m.experimental.Stacks || slices.Contains(m.repos, "a/sug2") {
