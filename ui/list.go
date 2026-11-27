@@ -40,16 +40,22 @@ var (
 	titleStyle        = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("255")).Background(lipgloss.Color("33")).Bold(true)
 	tabStyle          = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("245"))
 	sectionStyle      = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("245")).Bold(true)
-	headerStyle       = lipgloss.NewStyle().PaddingLeft(2).PaddingBottom(1)
-	checkedStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	uncheckedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	// selectedHeadingStyle is a selected repo heading. Its arrow takes the
+	// padding, so the name stays where it was.
+	selectedHeadingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Bold(true)
+	headerStyle          = lipgloss.NewStyle().PaddingLeft(2).PaddingBottom(1)
+	checkedStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	uncheckedStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 )
 
 // listRow is one line of the PR list: a repo heading, a PR, the header of a
-// stack, or an "empty repo" note. PR rows and stack headers are selectable;
-// prIndex indexes tabView.ordered.
+// stack, or an "empty repo" note. PR rows and stack headers are selectable,
+// and so are repo headings while Claude sessions are on; prIndex indexes
+// tabView.ordered.
 type listRow struct {
 	heading string
+	// repo is the OWNER/REPO a heading row is for.
+	repo    string
 	prIndex int
 	// stack holds a stack's layers, bottom first, on the row that heads them.
 	stack []github.PR
@@ -163,10 +169,17 @@ type model struct {
 	// for #142", cleared by the next key press.
 	notice string
 
-	// n's prompt: the name typed so far, and the repo the new session
-	// starts in.
-	sessionInput textinput.Model
-	sessionRepo  string
+	// n's prompt: the name typed so far, the repo the new session starts
+	// in, and its checkout, sessionDir, which findCheckout looks up while
+	// the name is typed. sessionFound says the lookup for sessionRepo is
+	// done, and sessionPending that enter came first, so the session starts
+	// as soon as it is.
+	sessionInput   textinput.Model
+	sessionRepo    string
+	sessionDir     string
+	sessionFound   bool
+	sessionPending bool
+	sessionName    string
 
 	mode      mode
 	cfgCursor int
@@ -284,8 +297,20 @@ func formatTimeAgo(t time.Time) string {
 // syncList regroups every tab's fetched PRs by repo.
 func (m *model) syncList() {
 	for i := range m.tabs {
-		m.tabs[i].sync(m.repos)
+		m.tabs[i].sync(m.repos, m.syncOptions())
 	}
+}
+
+// syncOptions is what the experimental settings change about the list's
+// rows.
+type syncOptions struct {
+	// headings makes repo headings selectable, so n can start a session in
+	// a repo with no PRs.
+	headings bool
+}
+
+func (m model) syncOptions() syncOptions {
+	return syncOptions{headings: m.experimental.ClaudeSessions}
 }
 
 // sync regroups the fetched PRs by repo. With several repos tracked each
@@ -293,7 +318,7 @@ func (m *model) syncList() {
 // so; with one repo the list is flat. Within either, a stack's layers are
 // gathered under a header row (see groupStacks). The cursor is clamped to
 // the new length.
-func (v *tabView) sync(repos []string) {
+func (v *tabView) sync(repos []string, opts syncOptions) {
 	v.ordered = v.ordered[:0]
 	v.rows = v.rows[:0]
 	v.selectable = v.selectable[:0]
@@ -305,7 +330,12 @@ func (v *tabView) sync(repos []string) {
 			if i > 0 {
 				v.rows = append(v.rows, listRow{spacer: true})
 			}
-			v.rows = append(v.rows, listRow{heading: github.PR{Repo: repo}.ShortRepo()})
+			heading := listRow{heading: github.PR{Repo: repo}.ShortRepo(), repo: repo}
+			if opts.headings {
+				v.addSelectable(heading)
+			} else {
+				v.rows = append(v.rows, heading)
+			}
 			var inRepo []github.PR
 			for _, pr := range v.prs {
 				if pr.Repo == repo {
@@ -349,7 +379,8 @@ func (v *tabView) addSelectable(row listRow) {
 	v.rows = append(v.rows, row)
 }
 
-// selectedRow is the row under the cursor: a PR or a stack's header.
+// selectedRow is the row under the cursor: a PR, a stack's header, or a
+// repo heading.
 func (m model) selectedRow() (listRow, bool) {
 	v := m.cur()
 	if v.cursor < 0 || v.cursor >= len(v.selectable) {
@@ -358,10 +389,11 @@ func (m model) selectedRow() (listRow, bool) {
 	return v.rows[v.selectable[v.cursor]], true
 }
 
-// selectedPR is the PR under the cursor. On a stack's header there is none.
+// selectedPR is the PR under the cursor. On a stack's header or a repo
+// heading there is none.
 func (m model) selectedPR() (github.PR, bool) {
 	row, ok := m.selectedRow()
-	if !ok || row.stack != nil {
+	if !ok || row.stack != nil || row.heading != "" {
 		return github.PR{}, false
 	}
 	return m.cur().ordered[row.prIndex], true
@@ -372,7 +404,7 @@ func (m model) selectedPR() (github.PR, bool) {
 func (m model) selectedSlack() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok:
+	case !ok || row.heading != "":
 		return "", false
 	case row.stack != nil:
 		return github.FormatStackForSlack(row.stack), true
@@ -380,13 +412,16 @@ func (m model) selectedSlack() (string, bool) {
 	return m.cur().ordered[row.prIndex].FormatForSlack(), true
 }
 
-// selectedURL is what o opens: the selected PR, or on a stack's header its
-// bottom layer, where review starts. Every layer's page maps the stack.
+// selectedURL is what o opens: the selected PR, on a stack's header its
+// bottom layer, where review starts, as every layer's page maps the stack,
+// and on a repo heading the repo.
 func (m model) selectedURL() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
 	case !ok:
 		return "", false
+	case row.heading != "":
+		return "https://github.com/" + row.repo, true
 	case row.stack != nil:
 		return row.stack[0].URL, true
 	}
@@ -511,11 +546,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, afterOpening()
 
 	case checkoutMsg:
-		if msg.dir == "" {
-			m.notice = fmt.Sprintf("found no checkout of %s on this machine", msg.repo)
+		if msg.repo != m.sessionRepo {
+			// A lookup for a repo tab has since moved away from.
 			return m, nil
 		}
-		return m.startSession(msg.dir, msg.name)
+		m.sessionDir, m.sessionFound = msg.dir, true
+		if m.sessionPending {
+			m.sessionPending = false
+			return m.startSession()
+		}
+		return m, nil
 
 	case suggestMsg:
 		repoRows := len(m.configRows())
@@ -712,7 +752,7 @@ func (m model) View() string {
 		status = timestampStyle.Render(m.notice)
 	}
 	if m.mode == modeNewSession {
-		status = itemStyle.Render("new claude session in " + github.PR{Repo: m.sessionRepo}.ShortRepo() + ": " + m.sessionInput.View())
+		status = itemStyle.Render("new claude session in " + m.sessionWhere() + ": " + m.sessionInput.View())
 	}
 	footer.WriteString("\n" + status)
 	timestamp := ""
@@ -793,6 +833,8 @@ func (m model) renderRows() string {
 		switch {
 		case row.spacer:
 			lines[i] = ""
+		case row.heading != "" && selected:
+			lines[i] = selectedHeadingStyle.Render("➤ " + row.heading)
 		case row.heading != "":
 			lines[i] = sectionStyle.Render(row.heading)
 		case row.empty:

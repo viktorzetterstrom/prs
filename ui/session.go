@@ -208,19 +208,19 @@ func runHere(dir string, args ...string) tea.Cmd {
 // checkoutMsg says where a new session in repo starts: dir, the checkout
 // findCheckout found, or "" when there is none.
 type checkoutMsg struct {
-	repo, dir, name string
+	repo, dir string
 }
 
 // checkoutOf is github.Checkout; tests replace it.
 var checkoutOf = github.Checkout
 
-// findCheckout looks for a local checkout of repo, for a new session called
-// name: first the directory prs was started in, then the directories Claude
+// findCheckout looks for a local checkout of repo, for a new session: first
+// the directory prs was started in, then the directories Claude
 // sessions ran in, the most recently used first, and last a directory named
 // after the repo beside each of those, since repos tend to be cloned side
 // by side. Each is asked for its git origin, which is quick and needs no
 // network.
-func findCheckout(repo, name string, ix *claude.Index) tea.Cmd {
+func findCheckout(repo string, ix *claude.Index) tea.Cmd {
 	return func() tea.Msg {
 		dirs := ix.Dirs()
 		if wd, err := os.Getwd(); err == nil {
@@ -235,7 +235,7 @@ func findCheckout(repo, name string, ix *claude.Index) tea.Cmd {
 				continue
 			}
 			if strings.EqualFold(r, repo) {
-				return checkoutMsg{repo: repo, dir: root, name: name}
+				return checkoutMsg{repo: repo, dir: root}
 			}
 			if s := filepath.Join(filepath.Dir(root), repoName); !seen[s] {
 				seen[s] = true
@@ -244,31 +244,65 @@ func findCheckout(repo, name string, ix *claude.Index) tea.Cmd {
 		}
 		for _, s := range siblings {
 			if root, r := checkoutOf(s); root != "" && strings.EqualFold(r, repo) {
-				return checkoutMsg{repo: repo, dir: root, name: name}
+				return checkoutMsg{repo: repo, dir: root}
 			}
 		}
-		return checkoutMsg{repo: repo, name: name}
+		return checkoutMsg{repo: repo}
 	}
 }
 
 // promptNewSession is what n does: it asks for a name for a new session,
-// in the selected PR's repo to start with.
+// in the repo the cursor is in, and starts looking up that repo's checkout
+// while the name is typed.
 func (m model) promptNewSession() (tea.Model, tea.Cmd) {
 	if len(m.repos) == 0 {
 		m.notice = "track a repo first"
 		return m, nil
 	}
-	m.sessionRepo = m.repos[0]
+	repo := m.repos[0]
 	if row, ok := m.selectedRow(); ok {
-		if row.stack != nil {
-			m.sessionRepo = row.stack[0].Repo
-		} else {
-			m.sessionRepo = m.cur().ordered[row.prIndex].Repo
+		switch {
+		case row.heading != "":
+			repo = row.repo
+		case row.stack != nil:
+			repo = row.stack[0].Repo
+		default:
+			repo = m.cur().ordered[row.prIndex].Repo
 		}
 	}
 	m.mode = modeNewSession
 	m.sessionInput.SetValue("")
-	return m, m.sessionInput.Focus()
+	return m, tea.Batch(m.sessionInput.Focus(), m.lookUpCheckout(repo))
+}
+
+// lookUpCheckout points the new session at repo and starts looking for its
+// checkout.
+func (m *model) lookUpCheckout(repo string) tea.Cmd {
+	m.sessionRepo, m.sessionDir, m.sessionFound, m.sessionPending = repo, "", false, false
+	return findCheckout(repo, m.sessionIndex)
+}
+
+// sessionWhere is where n's prompt says the session will start: the
+// checkout's folder once it is known.
+func (m model) sessionWhere() string {
+	short := github.PR{Repo: m.sessionRepo}.ShortRepo()
+	switch {
+	case !m.sessionFound:
+		return short + " (finding its folder…)"
+	case m.sessionDir == "":
+		return short + " (no checkout found)"
+	}
+	return tildePath(m.sessionDir)
+}
+
+// tildePath writes a path in the home directory as ~/….
+func tildePath(path string) string {
+	if home, err := os.UserHomeDir(); err == nil {
+		if rest, ok := strings.CutPrefix(path, home); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
+			return "~" + rest
+		}
+	}
+	return path
 }
 
 // updateNewSession handles keys while n's prompt is open: tab moves the
@@ -283,26 +317,35 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "tab":
 		i := slices.Index(m.repos, m.sessionRepo)
-		m.sessionRepo = m.repos[(i+1)%len(m.repos)]
-		return m, nil
+		return m, m.lookUpCheckout(m.repos[(i+1)%len(m.repos)])
 	case "enter":
 		m.mode = modeList
 		m.sessionInput.Blur()
-		name := strings.TrimSpace(m.sessionInput.Value())
+		m.sessionName = strings.TrimSpace(m.sessionInput.Value())
 		if github.DemoMode {
 			m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessionRepo)
 			return m, nil
 		}
-		return m, findCheckout(m.sessionRepo, name, m.sessionIndex)
+		if !m.sessionFound {
+			m.sessionPending = true
+			return m, nil
+		}
+		return m.startSession()
 	}
 	var cmd tea.Cmd
 	m.sessionInput, cmd = m.sessionInput.Update(msg)
 	return m, cmd
 }
 
-// startSession starts a new session in dir, named name unless that is
-// empty: in a Ghostty tab of its own, or else in this terminal.
-func (m model) startSession(dir, name string) (tea.Model, tea.Cmd) {
+// startSession starts the session n's prompt set up, in its checkout and
+// named unless the name was left empty: in a Ghostty tab of its own, or else
+// in this terminal.
+func (m model) startSession() (tea.Model, tea.Cmd) {
+	dir, name := m.sessionDir, m.sessionName
+	if dir == "" {
+		m.notice = fmt.Sprintf("found no checkout of %s on this machine", m.sessionRepo)
+		return m, nil
+	}
 	var args []string
 	if name != "" {
 		args = []string{"--name", name}

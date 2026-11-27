@@ -230,18 +230,56 @@ func typeIn(m model, s string) model {
 	return m
 }
 
-func TestNAsksForANameInTheSelectedRepo(t *testing.T) {
+// lookUp runs the checkout lookup n's prompt started and delivers its
+// result.
+func lookUp(m model) (model, tea.Cmd) {
+	return send(m, findCheckout(m.sessionRepo, m.sessionIndex)())
+}
+
+// In newSessionModel the selectable rows are: 0 heading one, 1 #1,
+// 2 heading two, 3 #2.
+
+func TestHeadingsAreSelectableWithSessionsOn(t *testing.T) {
 	m := newSessionModel(t)
-	m, _ = send(m, key("down"), key("n"))
-	if m.mode != modeNewSession || !strings.Contains(m.View(), "new claude session in two:") {
-		t.Fatalf("n should ask for a name, in the selected PR's repo:\n%s", m.View())
+	written := stubClipboard(t, nil)
+	if !strings.Contains(ansi.Strip(m.View()), "➤ one") {
+		t.Fatalf("the cursor should start on the first heading:\n%s", ansi.Strip(m.View()))
+	}
+	if url, ok := m.selectedURL(); !ok || url != "https://github.com/a/one" {
+		t.Errorf("o on a heading should open the repo, got %q", url)
+	}
+	if _, ok := m.selectedPR(); ok {
+		t.Error("a heading is not a PR")
+	}
+	m, _ = send(m, key("enter"))
+	if written() != "" || m.copied {
+		t.Error("enter on a heading should copy nothing")
+	}
+
+	m.experimental.ClaudeSessions = false
+	m.syncList()
+	if pr, ok := m.selectedPR(); !ok || pr.Number != 1 {
+		t.Fatalf("with sessions off headings should be skipped again, got #%d", pr.Number)
+	}
+}
+
+func TestNAsksForANameInTheReposFolder(t *testing.T) {
+	m := newSessionModel(t)
+	m, _ = send(m, key("down"), key("down"), key("n"))
+	if m.mode != modeNewSession || !strings.Contains(m.View(), "new claude session in two (finding its folder…):") {
+		t.Fatalf("n on a heading should ask for a name in that repo:\n%s", m.View())
+	}
+	m, _ = lookUp(m)
+	if !strings.Contains(m.View(), "new claude session in /work/two:") {
+		t.Fatalf("the prompt should show the checkout once found:\n%s", m.View())
 	}
 	if !strings.Contains(m.View(), "tab next repo") {
 		t.Errorf("with two repos tab should be offered:\n%s", m.View())
 	}
 	m, _ = send(m, key("tab"))
-	if !strings.Contains(m.View(), "new claude session in one:") {
-		t.Fatalf("tab should move to the next repo:\n%s", m.View())
+	m, _ = lookUp(m)
+	if !strings.Contains(m.View(), "new claude session in one (no checkout found):") {
+		t.Fatalf("tab should move to the next repo and look it up:\n%s", m.View())
 	}
 	m, _ = send(m, key("esc"))
 	if m.mode != modeList || strings.Contains(m.View(), "new claude session") {
@@ -249,40 +287,62 @@ func TestNAsksForANameInTheSelectedRepo(t *testing.T) {
 	}
 }
 
+func TestNUsesTheRepoOfTheSelectedPR(t *testing.T) {
+	m := newSessionModel(t)
+	m, _ = send(m, key("end"), key("n"))
+	if m.sessionRepo != "a/two" {
+		t.Fatalf("n on #2 should start in a/two, got %q", m.sessionRepo)
+	}
+}
+
 func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	m := newSessionModel(t)
 	scripts := stubGhostty(t, true, "")
-	m, _ = send(m, key("down"), key("n"))
+	m, _ = send(m, key("end"), key("n"))
+	m, _ = lookUp(m)
 	m = typeIn(m, "it's NOTO-1")
 	m, cmd := send(m, key("enter"))
 	if m.mode != modeList || cmd == nil {
-		t.Fatal("enter should close the prompt and look for the checkout")
-	}
-	m, cmd = send(m, cmd())
-	if cmd == nil {
-		t.Fatalf("a found checkout should start the session: notice=%q", m.notice)
+		t.Fatal("enter should close the prompt and start the session")
 	}
 	cmd()
 	if len(*scripts) != 1 {
 		t.Fatalf("expected one script, got %v", *scripts)
 	}
 	s := (*scripts)[0]
-	for _, want := range []string{`initial working directory:"/work/two"`, `initial input:"claude --name 'it'\\''s NOTO-1'" & linefeed`} {
+	for _, want := range []string{`initial working directory:"/work/two"`, `claude --name 'it'\\''s NOTO-1'`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("new-tab script lacks %q:\n%s", want, s)
 		}
 	}
 }
 
-func TestNWithoutANameStartsAPlainSession(t *testing.T) {
+func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 	m := newSessionModel(t)
 	scripts := stubGhostty(t, true, "")
-	m, _ = send(m, key("down"), key("n"))
+	m, _ = send(m, key("end"), key("n"))
 	m, cmd := send(m, key("enter"))
-	_, cmd = send(m, cmd())
+	if cmd != nil || len(*scripts) != 0 || !m.sessionPending {
+		t.Fatal("enter before the lookup is done should wait for it")
+	}
+	m, cmd = lookUp(m)
+	if cmd == nil {
+		t.Fatal("the session should start as soon as its folder is found")
+	}
 	cmd()
 	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude" & linefeed`) {
-		t.Fatalf("an empty name should start plain claude: %v", *scripts)
+		t.Fatalf("expected an unnamed session to start as plain claude: %v", *scripts)
+	}
+}
+
+func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
+	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
+	m, _ = send(m, key("n"))
+	m, _ = lookUp(m)
+	m, cmd := send(m, key("enter"))
+	if cmd != nil || len(*scripts) != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
+		t.Fatalf("no checkout should only say so:\n%s", m.View())
 	}
 }
 
@@ -299,8 +359,8 @@ func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 		return "", ""
 	}
 	m, _ = send(m, key("n"))
-	m, cmd := send(m, key("enter"))
-	_, cmd = send(m, cmd())
+	m, _ = lookUp(m)
+	_, cmd := send(m, key("enter"))
 	if cmd == nil {
 		t.Fatal("a/one beside /work/two should be found")
 	}
@@ -310,24 +370,12 @@ func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 	}
 }
 
-func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
-	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
-	m, _ = send(m, key("n"))
-	m, cmd := send(m, key("enter"))
-	m, cmd = send(m, cmd())
-	if cmd != nil || len(*scripts) != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
-		t.Fatalf("no checkout should only say so:\n%s", m.View())
-	}
-}
-
 func TestNOutsideGhosttyRunsClaudeHere(t *testing.T) {
 	m := newSessionModel(t)
 	stubGhostty(t, false, "")
-	m, _ = send(m, key("down"), key("n"))
-	m, cmd := send(m, key("enter"))
-	_, cmd = send(m, cmd())
-	if cmd == nil {
+	m, _ = send(m, key("end"), key("n"))
+	m, _ = lookUp(m)
+	if _, cmd := send(m, key("enter")); cmd == nil {
 		t.Fatal("outside ghostty n should hand the terminal to claude")
 	}
 }
@@ -338,6 +386,16 @@ func TestNDoesNothingWithTheFeatureOff(t *testing.T) {
 	m, _ = send(m, key("n"))
 	if m.mode != modeList {
 		t.Fatal("n should do nothing with claude sessions off")
+	}
+}
+
+func TestTildePath(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	if got := tildePath(home + "/sana/x"); got != "~/sana/x" {
+		t.Errorf("tildePath = %q", got)
+	}
+	if got := tildePath(home + "x/y"); got != home+"x/y" {
+		t.Errorf("a sibling of home must stay as it is, got %q", got)
 	}
 }
 
