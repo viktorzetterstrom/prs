@@ -61,8 +61,10 @@ type listRow struct {
 	stack []github.PR
 	// indent goes in front of a PR row: stackIndent for a layer of a stack.
 	indent string
-	empty  bool
-	spacer bool
+	// session is set on the row of a session started with n.
+	session *config.Session
+	empty   bool
+	spacer  bool
 }
 
 type tickMsg time.Time
@@ -164,6 +166,10 @@ type model struct {
 	sessionIndex *claude.Index
 	links        map[claude.PRKey][]claude.Session
 	running      map[string]claude.Live
+	// started is the sessions started with n that have no PR yet, kept in
+	// sessions.json; sessionInfo is what their transcripts say, by ID.
+	started     []config.Session
+	sessionInfo map[string]claude.Session
 
 	// notice is a passing note in the footer, such as "no claude session
 	// for #142", cleared by the next key press.
@@ -258,7 +264,7 @@ func (m *model) startFetch() tea.Cmd {
 	m.cur().loading = true
 	cmds := []tea.Cmd{fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick}
 	if m.experimental.ClaudeSessions {
-		cmds = append(cmds, fetchSessions(m.sessionIndex))
+		cmds = append(cmds, fetchSessions(m.sessionIndex, m.startedIDs()))
 	}
 	return tea.Batch(cmds...)
 }
@@ -273,7 +279,7 @@ func (m model) Init() tea.Cmd {
 	if m.cur().loading {
 		cmds = append(cmds, fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick)
 		if m.experimental.ClaudeSessions {
-			cmds = append(cmds, fetchSessions(m.sessionIndex))
+			cmds = append(cmds, fetchSessions(m.sessionIndex, m.startedIDs()))
 		}
 	}
 	if m.suggestLoading {
@@ -297,7 +303,7 @@ func formatTimeAgo(t time.Time) string {
 // syncList regroups every tab's fetched PRs by repo.
 func (m *model) syncList() {
 	for i := range m.tabs {
-		m.tabs[i].sync(m.repos, m.syncOptions())
+		m.tabs[i].sync(m.repos, m.syncOptions(tab(i)))
 	}
 }
 
@@ -307,10 +313,22 @@ type syncOptions struct {
 	// headings makes repo headings selectable, so n can start a session in
 	// a repo with no PRs.
 	headings bool
+	// sessions is the sessions started with n, by lower-cased repo, listed
+	// first in their repo.
+	sessions map[string][]*config.Session
 }
 
-func (m model) syncOptions() syncOptions {
-	return syncOptions{headings: m.experimental.ClaudeSessions}
+func (m model) syncOptions(t tab) syncOptions {
+	opts := syncOptions{headings: m.experimental.ClaudeSessions}
+	if m.experimental.ClaudeSessions && t == tabOpen {
+		opts.sessions = map[string][]*config.Session{}
+		for i := range m.started {
+			s := &m.started[i]
+			repo := strings.ToLower(s.Repo)
+			opts.sessions[repo] = append(opts.sessions[repo], s)
+		}
+	}
+	return opts
 }
 
 // sync regroups the fetched PRs by repo. With several repos tracked each
@@ -324,6 +342,9 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 	v.selectable = v.selectable[:0]
 
 	if len(repos) <= 1 {
+		if len(repos) == 1 {
+			v.addSessions(opts.sessions[strings.ToLower(repos[0])])
+		}
 		v.addPRs(v.prs)
 	} else {
 		for i, repo := range repos {
@@ -342,9 +363,11 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 					inRepo = append(inRepo, pr)
 				}
 			}
-			if len(inRepo) == 0 {
+			sessions := opts.sessions[strings.ToLower(repo)]
+			if len(inRepo) == 0 && len(sessions) == 0 {
 				v.rows = append(v.rows, listRow{empty: true})
 			}
+			v.addSessions(sessions)
 			v.addPRs(inRepo)
 		}
 	}
@@ -369,6 +392,13 @@ func (v *tabView) addPRs(prs []github.PR) {
 	}
 }
 
+// addSessions appends a row for each session started with n, newest first.
+func (v *tabView) addSessions(sessions []*config.Session) {
+	for i := len(sessions) - 1; i >= 0; i-- {
+		v.addSelectable(listRow{session: sessions[i]})
+	}
+}
+
 func (v *tabView) addPR(pr github.PR, indent string) {
 	v.addSelectable(listRow{prIndex: len(v.ordered), indent: indent})
 	v.ordered = append(v.ordered, pr)
@@ -379,8 +409,8 @@ func (v *tabView) addSelectable(row listRow) {
 	v.rows = append(v.rows, row)
 }
 
-// selectedRow is the row under the cursor: a PR, a stack's header, or a
-// repo heading.
+// selectedRow is the row under the cursor: a PR, a stack's header, a repo
+// heading or a session started with n.
 func (m model) selectedRow() (listRow, bool) {
 	v := m.cur()
 	if v.cursor < 0 || v.cursor >= len(v.selectable) {
@@ -393,7 +423,7 @@ func (m model) selectedRow() (listRow, bool) {
 // heading there is none.
 func (m model) selectedPR() (github.PR, bool) {
 	row, ok := m.selectedRow()
-	if !ok || row.stack != nil || row.heading != "" {
+	if !ok || row.stack != nil || row.heading != "" || row.session != nil {
 		return github.PR{}, false
 	}
 	return m.cur().ordered[row.prIndex], true
@@ -404,7 +434,7 @@ func (m model) selectedPR() (github.PR, bool) {
 func (m model) selectedSlack() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok || row.heading != "":
+	case !ok || row.heading != "" || row.session != nil:
 		return "", false
 	case row.stack != nil:
 		return github.FormatStackForSlack(row.stack), true
@@ -418,7 +448,7 @@ func (m model) selectedSlack() (string, bool) {
 func (m model) selectedURL() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok:
+	case !ok || row.session != nil:
 		return "", false
 	case row.heading != "":
 		return "https://github.com/" + row.repo, true
@@ -532,14 +562,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sessionsMsg:
-		m.links, m.running = msg.links, msg.running
+		m.applySessions(msg)
 		return m, nil
 
 	case refreshSessionsMsg:
 		if !m.experimental.ClaudeSessions {
 			return m, nil
 		}
-		return m, fetchSessions(m.sessionIndex)
+		return m, fetchSessions(m.sessionIndex, m.startedIDs())
 
 	case sessionOpenedMsg:
 		m.notice, m.actionErr = msg.notice, msg.err
@@ -841,6 +871,8 @@ func (m model) renderRows() string {
 			lines[i] = emptyStyle.Render(m.emptyText(false))
 		case row.stack != nil:
 			lines[i] = renderStackHeader(row.stack, selected, layout)
+		case row.session != nil:
+			lines[i] = renderSessionRow(m.sessionTitle(*row.session), m.startedTag(*row.session), selected, m.width-4-1)
 		default:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, tags[row.prIndex])
 		}
@@ -910,6 +942,11 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 		firstRun:     firstRun,
 		sessionIndex: claude.NewIndex(),
 		sessionInput: si,
+	}
+	if !github.DemoMode {
+		// A list that cannot be read starts empty; the next session started
+		// writes a fresh one.
+		m.started, _ = config.LoadSessions()
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).

@@ -60,6 +60,10 @@ type Session struct {
 	Dir string
 	// Updated is when the session's transcript last changed.
 	Updated time.Time
+	// Title is the session's name: the one it was given with --name or
+	// /rename, or else the title Claude Code wrote for it. It is "" until
+	// there is either.
+	Title string
 }
 
 // Index reads PR links from the session transcripts. Transcripts only
@@ -72,11 +76,22 @@ type Index struct {
 
 // transcript is what Index has learned from one session file.
 type transcript struct {
-	offset    int64
-	updated   time.Time
-	sessionID string
-	dir       string
-	prs       []PRKey
+	offset      int64
+	updated     time.Time
+	sessionID   string
+	dir         string
+	prs         []PRKey
+	customTitle string
+	aiTitle     string
+}
+
+// session is what the transcript says about its session.
+func (t *transcript) session() Session {
+	title := t.customTitle
+	if title == "" {
+		title = t.aiTitle
+	}
+	return Session{ID: t.sessionID, Dir: t.dir, Updated: t.updated, Title: title}
 }
 
 // NewIndex returns an empty Index; its first Links call reads every
@@ -95,7 +110,7 @@ func (ix *Index) Links() map[PRKey][]Session {
 	links := map[PRKey][]Session{}
 	for _, t := range ix.files {
 		for _, pr := range t.prs {
-			links[pr] = append(links[pr], Session{ID: t.sessionID, Dir: t.dir, Updated: t.updated})
+			links[pr] = append(links[pr], t.session())
 		}
 	}
 	for _, sessions := range links {
@@ -107,6 +122,27 @@ func (ix *Index) Links() map[PRKey][]Session {
 		})
 	}
 	return links
+}
+
+// Find returns what the transcripts say about the sessions with the given
+// IDs, by ID. A session without a transcript yet, which Claude Code writes
+// with its first message, is left out.
+func (ix *Index) Find(ids []string) map[string]Session {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.scan()
+
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	found := map[string]Session{}
+	for _, t := range ix.files {
+		if want[t.sessionID] {
+			found[t.sessionID] = t.session()
+		}
+	}
+	return found
 }
 
 // Dirs returns the directories sessions ran in, the most recently used
@@ -196,15 +232,32 @@ func (t *transcript) update(path string) error {
 }
 
 var (
-	cwdField   = []byte(`"cwd":`)
-	prLinkType = []byte(`"pr-link"`)
+	cwdField        = []byte(`"cwd":`)
+	prLinkType      = []byte(`"pr-link"`)
+	customTitleType = []byte(`"custom-title"`)
+	aiTitleType     = []byte(`"ai-title"`)
 )
 
 // read takes what it needs from one transcript line: the session's
-// directory from the first line that has one, and any PR link. Lines are
-// only decoded when a cheap byte search says they might matter, since most
-// are large and irrelevant.
+// directory from the first line that has one, the latest of each kind of
+// title, and any PR link. Lines are only decoded when a cheap byte search
+// says they might matter, since most are large and irrelevant.
 func (t *transcript) read(line []byte) {
+	if bytes.Contains(line, customTitleType) || bytes.Contains(line, aiTitleType) {
+		var rec struct {
+			Type        string `json:"type"`
+			CustomTitle string `json:"customTitle"`
+			AITitle     string `json:"aiTitle"`
+		}
+		if json.Unmarshal(line, &rec) == nil {
+			switch {
+			case rec.Type == "custom-title" && rec.CustomTitle != "":
+				t.customTitle = rec.CustomTitle
+			case rec.Type == "ai-title" && rec.AITitle != "":
+				t.aiTitle = rec.AITitle
+			}
+		}
+	}
 	if t.dir == "" && bytes.Contains(line, cwdField) {
 		var rec struct {
 			Cwd string `json:"cwd"`

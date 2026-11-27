@@ -105,6 +105,23 @@ func TestLinksAreNewestSessionFirst(t *testing.T) {
 	}
 }
 
+func TestFindGivesASessionsTitle(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	writeTranscript(t, "-work", "named", userLine,
+		`{"type":"ai-title","aiTitle":"Generated","sessionId":"named"}`+"\n",
+		`{"type":"custom-title","customTitle":"Chosen","sessionId":"named"}`+"\n")
+	writeTranscript(t, "-work", "generated", userLine,
+		`{"type":"ai-title","aiTitle":"First"}`+"\n", `{"type":"ai-title","aiTitle":"Latest"}`+"\n")
+	writeTranscript(t, "-work", "other", userLine)
+	got := NewIndex().Find([]string{"named", "generated", "missing"})
+	if len(got) != 2 {
+		t.Fatalf("only the asked-for sessions that exist should be found: %v", got)
+	}
+	if got["named"].Title != "Chosen" || got["generated"].Title != "Latest" || got["named"].Dir != "/work/platform" {
+		t.Fatalf("titles: a given name wins, else the latest generated one: %+v", got)
+	}
+}
+
 func TestDirsAreNewestFirst(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	older := writeTranscript(t, "-work-old", "a", `{"type":"user","cwd":"/work/old"}`+"\n")

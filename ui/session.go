@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,7 +13,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/claude"
+	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
@@ -21,10 +24,12 @@ import (
 // claude for where the sessions come from.
 
 // sessionsMsg carries what fetchSessions found: the sessions linked to each
-// PR, and which sessions are running.
+// PR, which sessions are running, and what the transcripts say about the
+// sessions started with n, by ID.
 type sessionsMsg struct {
 	links   map[claude.PRKey][]claude.Session
 	running map[string]claude.Live
+	info    map[string]claude.Session
 }
 
 // refreshSessionsMsg asks for the sessions to be read again, a moment after
@@ -38,16 +43,61 @@ type sessionOpenedMsg struct {
 	err    error
 }
 
-// fetchSessions reads the PR links and asks which sessions are running.
-// Whatever fails stays empty: the markers are a convenience, not worth an
-// error on screen.
-func fetchSessions(ix *claude.Index) tea.Cmd {
+// fetchSessions reads the PR links, asks which sessions are running, and
+// looks up the sessions started with n, whose IDs are started. Whatever
+// fails stays empty: the marks are a convenience, not worth an error on
+// screen.
+func fetchSessions(ix *claude.Index, started []string) tea.Cmd {
 	return func() tea.Msg {
 		if github.DemoMode {
 			return demoSessions()
 		}
 		running, _ := claude.Running()
-		return sessionsMsg{links: ix.Links(), running: running}
+		return sessionsMsg{links: ix.Links(), running: running, info: ix.Find(started)}
+	}
+}
+
+// startedIDs is the IDs of the sessions started with n.
+func (m model) startedIDs() []string {
+	ids := make([]string, len(m.started))
+	for i, s := range m.started {
+		ids[i] = s.ID
+	}
+	return ids
+}
+
+// applySessions takes in what fetchSessions found. A session started with n
+// that Claude Code has since linked to a PR is dropped from the list: its PR
+// row carries its mark from now on.
+func (m *model) applySessions(msg sessionsMsg) {
+	m.links, m.running, m.sessionInfo = msg.links, msg.running, msg.info
+	linked := map[string]bool{}
+	for _, sessions := range msg.links {
+		for _, s := range sessions {
+			linked[s.ID] = true
+		}
+	}
+	kept := m.started[:0:0]
+	for _, s := range m.started {
+		if !linked[s.ID] {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) != len(m.started) {
+		m.started = kept
+		m.saveSessions()
+	}
+	m.syncList()
+}
+
+// saveSessions writes the sessions started with n, except in demo mode,
+// which never writes anything.
+func (m *model) saveSessions() {
+	if github.DemoMode {
+		return
+	}
+	if err := config.SaveSessions(m.started); err != nil {
+		m.actionErr = fmt.Errorf("could not save the session list: %w", err)
 	}
 }
 
@@ -126,32 +176,46 @@ var runAppleScript = func(script string) (string, error) {
 
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 
-// openSession is what s does on a PR with a session. In Ghostty it goes to
-// the tab the session runs in, or opens a new tab that resumes it.
-// Elsewhere it resumes the session in this terminal, and the list comes
-// back when Claude exits; a session already running in another terminal is
-// left alone there.
+// openSession is what s does: it opens the session of the PR, or the
+// session row, under the cursor.
 func (m model) openSession() (tea.Model, tea.Cmd) {
+	row, ok := m.selectedRow()
+	if ok && row.session != nil {
+		s := prSession{Session: claude.Session{ID: row.session.ID, Dir: row.session.Dir}}
+		if l, ok := m.running[row.session.ID]; ok {
+			s.live, s.running = l, true
+		}
+		return m.open(s, fmt.Sprintf("%q", m.sessionTitle(*row.session)))
+	}
 	pr, ok := m.selectedPR()
 	if !ok {
-		m.notice = "claude sessions open from a pr's row"
+		m.notice = "claude sessions open from a pr's or a session's row"
 		return m, nil
 	}
 	s, ok := m.sessionFor(pr)
-	switch {
-	case !ok:
+	if !ok {
 		m.notice = fmt.Sprintf("no claude session for #%d", pr.Number)
 		return m, nil
+	}
+	return m.open(s, fmt.Sprintf("#%d's claude session", pr.Number))
+}
+
+// open opens session s, which notices call what. In Ghostty it goes to the
+// tab the session runs in, or opens a new tab that resumes it. Elsewhere it
+// resumes the session in this terminal, and the list comes back when Claude
+// exits; a session already running in another terminal is left alone there.
+func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
+	switch {
 	case github.DemoMode:
-		m.notice = fmt.Sprintf("demo mode: s would open #%d's claude session", pr.Number)
+		m.notice = "demo mode: s would open " + what
 		return m, nil
 	case !sessionID.MatchString(s.ID):
 		m.actionErr = fmt.Errorf("unexpected claude session id %q", s.ID)
 		return m, nil
 	case inGhostty():
-		return m, openInGhostty(s, pr.Number)
+		return m, openInGhostty(s, what)
 	case s.running:
-		m.notice = fmt.Sprintf("#%d's claude session is already open in %s", pr.Number, s.live.TTY)
+		m.notice = fmt.Sprintf("%s is already open in %s", what, s.live.TTY)
 		return m, nil
 	}
 	if _, err := os.Stat(s.Dir); err != nil {
@@ -163,8 +227,8 @@ func (m model) openSession() (tea.Model, tea.Cmd) {
 
 // openInGhostty switches to the Ghostty tab a running session is in, found
 // by its terminal, or opens a new tab in the session's folder that resumes
-// it.
-func openInGhostty(s prSession, number int) tea.Cmd {
+// it. Notices call the session what.
+func openInGhostty(s prSession, what string) tea.Cmd {
 	return func() tea.Msg {
 		if s.running {
 			res, err := runAppleScript(focusScript(s.live.TTY))
@@ -172,7 +236,7 @@ func openInGhostty(s prSession, number int) tea.Cmd {
 			case err != nil:
 				return sessionOpenedMsg{err: fmt.Errorf("could not switch to the session's tab: %w", err)}
 			case res != "focused":
-				return sessionOpenedMsg{notice: fmt.Sprintf("#%d's claude session is open in %s, outside ghostty", number, s.live.TTY)}
+				return sessionOpenedMsg{notice: fmt.Sprintf("%s is open in %s, outside ghostty", what, s.live.TTY)}
 			}
 			return sessionOpenedMsg{}
 		}
@@ -264,6 +328,8 @@ func (m model) promptNewSession() (tea.Model, tea.Cmd) {
 		switch {
 		case row.heading != "":
 			repo = row.repo
+		case row.session != nil:
+			repo = row.session.Repo
 		case row.stack != nil:
 			repo = row.stack[0].Repo
 		default:
@@ -339,25 +405,78 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // startSession starts the session n's prompt set up, in its checkout and
 // named unless the name was left empty: in a Ghostty tab of its own, or else
-// in this terminal.
+// in this terminal. It gives the session an ID of its own choosing and
+// remembers it, so the list can show it until it has a PR.
 func (m model) startSession() (tea.Model, tea.Cmd) {
 	dir, name := m.sessionDir, m.sessionName
 	if dir == "" {
 		m.notice = fmt.Sprintf("found no checkout of %s on this machine", m.sessionRepo)
 		return m, nil
 	}
-	var args []string
+	id, err := newSessionID()
+	if err != nil {
+		m.actionErr = fmt.Errorf("could not make a session id: %w", err)
+		return m, nil
+	}
+	m.started = append(m.started, config.Session{ID: id, Repo: m.sessionRepo, Name: name, Dir: dir, Started: time.Now()})
+	m.saveSessions()
+	m.syncList()
+
+	args := []string{"--session-id", id}
+	command := "claude --session-id " + id
 	if name != "" {
-		args = []string{"--name", name}
+		args = append(args, "--name", name)
+		command += " --name " + shellQuote(name)
 	}
 	if !inGhostty() {
 		return m, runHere(dir, args...)
 	}
-	command := "claude"
-	if name != "" {
-		command += " --name " + shellQuote(name)
-	}
 	return m, func() tea.Msg { return openTab(dir, command) }
+}
+
+// newSessionID makes a random version 4 UUID, which is what Claude Code
+// takes as a session ID.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// sessionTitle is what a session started with n is called in the list: the
+// name it was given, or else the title Claude Code wrote for it.
+func (m model) sessionTitle(s config.Session) string {
+	switch {
+	case s.Name != "":
+		return s.Name
+	case m.sessionInfo[s.ID].Title != "":
+		return m.sessionInfo[s.ID].Title
+	}
+	return "new session"
+}
+
+// startedTag is the mark of a session started with n, coloured like a PR's.
+func (m model) startedTag(s config.Session) sessionTag {
+	l, running := m.running[s.ID]
+	switch {
+	case running && l.Busy:
+		return sessionTag{sessionMark, sessionWorkingStyle}
+	case running:
+		return sessionTag{sessionMark, sessionWaitingStyle}
+	}
+	return sessionTag{sessionMark, sessionSavedStyle}
+}
+
+// renderSessionRow draws a session started with n: its mark and its title,
+// cut to fit in width cells.
+func renderSessionRow(title string, tag sessionTag, selected bool, width int) string {
+	if width > 2 && ansi.StringWidth(title) > width-2 {
+		title = strings.TrimRight(ansi.Truncate(title, width-3, ""), " ") + "…"
+	}
+	return selectable(tag.style.Render(tag.text)+" "+title, selected)
 }
 
 // shellQuote quotes s as one word for the shell the new tab runs.

@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/claude"
+	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
@@ -310,10 +311,27 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 		t.Fatalf("expected one script, got %v", *scripts)
 	}
 	s := (*scripts)[0]
-	for _, want := range []string{`initial working directory:"/work/two"`, `claude --name 'it'\\''s NOTO-1'`} {
+	if len(m.started) != 1 {
+		t.Fatalf("the new session should be remembered: %+v", m.started)
+	}
+	id := m.started[0].ID
+	for _, want := range []string{`initial working directory:"/work/two"`, `claude --session-id ` + id + ` --name 'it'\\''s NOTO-1'`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("new-tab script lacks %q:\n%s", want, s)
 		}
+	}
+	if !sessionID.MatchString(id) {
+		t.Errorf("session id %q is not a UUID", id)
+	}
+	saved, err := config.LoadSessions()
+	if err != nil || len(saved) != 1 || saved[0].ID != id || saved[0].Repo != "a/two" || saved[0].Name != "it's NOTO-1" || saved[0].Dir != "/work/two" {
+		t.Fatalf("the session should be saved: %+v %v", saved, err)
+	}
+	// It is listed first in its repo, above the PRs.
+	v := ansi.Strip(m.View())
+	two, row, pr := strings.Index(v, "two\n"), strings.Index(v, sessionMark+" it's NOTO-1"), strings.Index(v, "[#2]")
+	if two < 0 || !(two < row && row < pr) {
+		t.Fatalf("the session should be listed under two, above #2:\n%s", v)
 	}
 }
 
@@ -330,8 +348,8 @@ func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 		t.Fatal("the session should start as soon as its folder is found")
 	}
 	cmd()
-	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude" & linefeed`) {
-		t.Fatalf("expected an unnamed session to start as plain claude: %v", *scripts)
+	if len(*scripts) != 1 || len(m.started) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude --session-id `+m.started[0].ID+`" & linefeed`) {
+		t.Fatalf("expected an unnamed session to start with only its id: %v", *scripts)
 	}
 }
 
@@ -386,6 +404,80 @@ func TestNDoesNothingWithTheFeatureOff(t *testing.T) {
 	m, _ = send(m, key("n"))
 	if m.mode != modeList {
 		t.Fatal("n should do nothing with claude sessions off")
+	}
+}
+
+// withStarted is newSessionModel with one session started with n in a/two,
+// unnamed, as sessions.json would have it, in a folder that exists.
+func withStarted(t *testing.T) (model, config.Session) {
+	t.Helper()
+	m := newSessionModel(t)
+	s := config.Session{ID: "44444444-4444-4444-8444-444444444444", Repo: "a/two", Dir: t.TempDir(), Started: time.Now()}
+	if err := config.SaveSessions([]config.Session{s}); err != nil {
+		t.Fatal(err)
+	}
+	m.started, _ = config.LoadSessions()
+	m.syncList()
+	return m, s
+}
+
+func TestStartedSessionRowTakesClaudesTitle(t *testing.T) {
+	m, s := withStarted(t)
+	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" new session") {
+		t.Fatalf("an unnamed session without a transcript is a new session:\n%s", ansi.Strip(m.View()))
+	}
+	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "Fix the flaky export test"}}})
+	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" Fix the flaky export test") {
+		t.Fatalf("the row should take the title Claude wrote:\n%s", ansi.Strip(m.View()))
+	}
+	// Its mark follows the session's state like a PR's.
+	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030", Busy: true}}})
+	if m.startedTag(s).style.GetForeground() != sessionWorkingStyle.GetForeground() {
+		t.Error("a busy session's mark should be the working colour")
+	}
+}
+
+func TestStartedSessionRowGoesOnceItHasAPR(t *testing.T) {
+	m, s := withStarted(t)
+	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {{ID: s.ID}}}})
+	if len(m.started) != 0 || strings.Contains(ansi.Strip(m.View()), "new session") {
+		t.Fatalf("a session with a PR should leave the list:\n%s", ansi.Strip(m.View()))
+	}
+	if saved, _ := config.LoadSessions(); len(saved) != 0 {
+		t.Fatalf("and leave sessions.json: %+v", saved)
+	}
+}
+
+func TestSOnAStartedSessionRowOpensIt(t *testing.T) {
+	m, s := withStarted(t)
+	scripts := stubGhostty(t, true, "focused")
+	// Rows: 0 heading one, 1 #1, 2 heading two, 3 the session, 4 #2.
+	m, _ = send(m, key("down"), key("down"), key("down"))
+	if row, _ := m.selectedRow(); row.session == nil {
+		t.Fatal("the fourth row should be the session")
+	}
+	if _, ok := m.selectedSlack(); ok {
+		t.Error("enter should copy nothing for a session")
+	}
+	_, cmd := send(m, key("s"))
+	cmd()
+	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude --resume `+s.ID+`"`) || !strings.Contains((*scripts)[0], `initial working directory:"`+s.Dir+`"`) {
+		t.Fatalf("s should resume the session in its folder: %v", *scripts)
+	}
+
+	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030"}}})
+	_, cmd = send(m, key("s"))
+	cmd()
+	if len(*scripts) != 2 || !strings.Contains((*scripts)[1], `"/dev/ttys030"`) {
+		t.Fatalf("s on a running session should go to its tab: %v", *scripts)
+	}
+}
+
+func TestStartedSessionsStayOutOfHistory(t *testing.T) {
+	m, _ := withStarted(t)
+	m, _ = send(m, key("tab"), refreshMsg{tab: tabHistory})
+	if strings.Contains(ansi.Strip(m.View()), "new session") {
+		t.Fatalf("the history tab should not list sessions:\n%s", ansi.Strip(m.View()))
 	}
 }
 
