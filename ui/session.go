@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -432,6 +433,81 @@ func (m model) startSession() (tea.Model, tea.Cmd) {
 		return m, runHere(dir, args...)
 	}
 	return m, func() tea.Msg { return openTab(dir, command) }
+}
+
+// confirmRemove is what d does on a session started with n: it asks before
+// removing it, saying whether that also stops it.
+func (m model) confirmRemove() (tea.Model, tea.Cmd) {
+	row, ok := m.selectedRow()
+	if !ok || row.session == nil {
+		m.notice = "d removes sessions started with n"
+		return m, nil
+	}
+	m.removing = *row.session
+	m.mode = modeConfirmRemove
+	return m, nil
+}
+
+// removeQuestion is what the footer asks while confirmRemove waits.
+func (m model) removeQuestion() string {
+	q := fmt.Sprintf("remove %q", m.sessionTitle(m.removing))
+	if _, running := m.running[m.removing.ID]; running {
+		q += " and stop its claude session"
+	}
+	return q + "?"
+}
+
+// updateConfirmRemove handles the answer: y removes the session, anything
+// else keeps it.
+func (m model) updateConfirmRemove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.mode = modeList
+	switch msg.String() {
+	case "ctrl+c":
+		return m, tea.Quit
+	case "y":
+		s, title := m.removing, m.sessionTitle(m.removing)
+		m.started = slices.DeleteFunc(m.started, func(o config.Session) bool { return o.ID == s.ID })
+		m.saveSessions()
+		m.syncList()
+		return m, stopSession(s.ID, title)
+	}
+	return m, nil
+}
+
+// sessionRemovedMsg reports a removal: whether the session was running and
+// was stopped.
+type sessionRemovedMsg struct {
+	title   string
+	stopped bool
+	err     error
+}
+
+// runningSessions is claude.Running and stopProcess sends a process
+// SIGTERM, which ends Claude like closing its terminal would; tests
+// replace both.
+var (
+	runningSessions = claude.Running
+	stopProcess     = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
+)
+
+// stopSession stops session id if it runs. It asks Claude Code afresh which
+// process that is, rather than trusting what the last refresh saw, so it
+// never signals a process that has since become something else.
+func stopSession(id, title string) tea.Cmd {
+	return func() tea.Msg {
+		running, err := runningSessions()
+		if err != nil {
+			return sessionRemovedMsg{title: title}
+		}
+		l, ok := running[id]
+		if !ok {
+			return sessionRemovedMsg{title: title}
+		}
+		if err := stopProcess(l.PID); err != nil {
+			return sessionRemovedMsg{title: title, err: fmt.Errorf("removed %q but could not stop it: %w", title, err)}
+		}
+		return sessionRemovedMsg{title: title, stopped: true}
+	}
 }
 
 // newSessionID makes a random version 4 UUID, which is what Claude Code

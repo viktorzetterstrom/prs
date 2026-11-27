@@ -128,6 +128,9 @@ const (
 	// modeNewSession is the list with n's prompt open, for the name of a
 	// new Claude session.
 	modeNewSession
+	// modeConfirmRemove is the list asking whether to remove the session
+	// in removing.
+	modeConfirmRemove
 )
 
 type model struct {
@@ -186,6 +189,9 @@ type model struct {
 	sessionFound   bool
 	sessionPending bool
 	sessionName    string
+
+	// removing is the session d asks about removing.
+	removing config.Session
 
 	mode      mode
 	cfgCursor int
@@ -575,6 +581,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.notice, m.actionErr = msg.notice, msg.err
 		return m, afterOpening()
 
+	case sessionRemovedMsg:
+		switch {
+		case msg.err != nil:
+			m.actionErr = msg.err
+		case msg.stopped:
+			m.notice = fmt.Sprintf("removed %q and stopped its claude session", msg.title)
+		default:
+			m.notice = fmt.Sprintf("removed %q", msg.title)
+		}
+		return m, afterOpening()
+
 	case checkoutMsg:
 		if msg.repo != m.sessionRepo {
 			// A lookup for a repo tab has since moved away from.
@@ -609,6 +626,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateAddRepo(msg)
 		case modeNewSession:
 			return m.updateNewSession(msg)
+		case modeConfirmRemove:
+			return m.updateConfirmRemove(msg)
 		}
 
 		m.notice = ""
@@ -674,6 +693,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.copied, m.actionErr = false, nil
 			if m.experimental.ClaudeSessions {
 				return m.promptNewSession()
+			}
+			return m, nil
+
+		case "d":
+			m.copied, m.actionErr = false, nil
+			if m.experimental.ClaudeSessions {
+				return m.confirmRemove()
 			}
 			return m, nil
 
@@ -781,8 +807,11 @@ func (m model) View() string {
 	case m.notice != "":
 		status = timestampStyle.Render(m.notice)
 	}
-	if m.mode == modeNewSession {
+	switch m.mode {
+	case modeNewSession:
 		status = itemStyle.Render("new claude session in " + m.sessionWhere() + ": " + m.sessionInput.View())
+	case modeConfirmRemove:
+		status = itemStyle.Render(m.removeQuestion())
 	}
 	footer.WriteString("\n" + status)
 	timestamp := ""
@@ -798,11 +827,18 @@ func (m model) View() string {
 		keys = append(keys, "s", "claude", "n", "new")
 	}
 	keys = append(keys, "r", "refresh", "c", "config")
-	if m.mode == modeNewSession {
+	if row, ok := m.selectedRow(); ok && row.session != nil {
+		// A session's row has no Slack line or page; it has its own keys.
+		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "d", "remove", "n", "new", "r", "refresh", "c", "config"}
+	}
+	switch m.mode {
+	case modeNewSession:
 		keys = []string{"enter", "start", "esc", "cancel"}
 		if len(m.repos) > 1 {
 			keys = []string{"enter", "start", "tab", "next repo", "esc", "cancel"}
 		}
+	case modeConfirmRemove:
+		keys = []string{"y", "remove", "any other key", "keep"}
 	}
 	footer.WriteString("\n\n" + hints(keys...))
 
