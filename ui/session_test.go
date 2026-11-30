@@ -100,7 +100,7 @@ func TestSessionMarksShowEachSessionsState(t *testing.T) {
 		styles[pr.Number] = m.sessionTag(pr)
 	}
 	if styles[1].style.GetForeground() != sessionWorkingStyle.GetForeground() ||
-		styles[2].style.GetForeground() != sessionWaitingStyle.GetForeground() ||
+		styles[2].style.GetForeground() != sessionIdleStyle.GetForeground() ||
 		styles[3].style.GetForeground() != sessionSavedStyle.GetForeground() {
 		t.Errorf("each state should have its own colour: %+v", styles)
 	}
@@ -170,6 +170,27 @@ func TestBusyMarkAnimatesWhenItsPRLandsAfterItsSession(t *testing.T) {
 	m, cmd := send(m, refreshMsg{prs: []github.PR{{Number: 1, Title: "Busy one", Repo: "a/one", State: "OPEN"}}})
 	if cmd == nil || !m.animating {
 		t.Error("the PR's arrival should start its busy mark moving")
+	}
+}
+
+func TestSessionAskingForSomethingHasItsOwnMark(t *testing.T) {
+	m := sessionModel(t)
+	// Claude stops at a permission prompt in #1's session.
+	m, _ = send(m, runningMsg{running: map[string]claude.Live{
+		busyID: {PID: 10, TTY: "/dev/ttys010", Waiting: true},
+		idleID: {PID: 20, TTY: "/dev/ttys020"},
+	}})
+	asking, idle := m.sessionTag(m.cur().ordered[0]), m.sessionTag(m.cur().ordered[1])
+	if asking.style.GetForeground() != sessionAskingStyle.GetForeground() || idle.style.GetForeground() != sessionIdleStyle.GetForeground() {
+		t.Errorf("a session asking for something and one that is done should look different: %+v, %+v", asking, idle)
+	}
+	m, cmd := send(m, frameMsg{})
+	if cmd != nil || markOf(t, m, "Busy one") != sessionMark {
+		t.Error("a session asking for something should not pulse: Claude is not working")
+	}
+	m.runningAt = time.Now().Add(-livePoll)
+	if !m.pollLive() {
+		t.Error("it is still running, so it should still be polled")
 	}
 }
 

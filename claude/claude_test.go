@@ -150,12 +150,13 @@ func TestRunningKeepsOnlySessionsInATerminal(t *testing.T) {
 				{"kind":"interactive","sessionId":"busy","pid":100,"status":"busy"},
 				{"kind":"interactive","sessionId":"idle","pid":200,"status":"idle"},
 				{"kind":"interactive","sessionId":"ended","pid":300,"status":"idle"},
-				{"kind":"interactive","sessionId":"gone","pid":400,"status":"idle"}
+				{"kind":"interactive","sessionId":"gone","pid":400,"status":"idle"},
+				{"kind":"interactive","sessionId":"asking","pid":500,"status":"waiting","waitingFor":"permission prompt"}
 			]`), nil
 		case "ps":
 			// 300 has no terminal any more and 400 has exited, which makes
 			// ps fail while still listing the others.
-			return []byte("  100 ttys072\n  200 ttys068\n  300 ??\n"), errors.New("exit status 1")
+			return []byte("  100 ttys072\n  200 ttys068\n  300 ??\n  500 ttys070\n"), errors.New("exit status 1")
 		}
 		return nil, errors.New("unexpected command " + name)
 	}
@@ -163,14 +164,17 @@ func TestRunningKeepsOnlySessionsInATerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("only the two sessions in a terminal should count: %+v", got)
+	if len(got) != 3 {
+		t.Fatalf("only the three sessions in a terminal should count: %+v", got)
 	}
-	if b := got["busy"]; !b.Busy || b.TTY != "/dev/ttys072" || b.PID != 100 {
+	if b := got["busy"]; !b.Busy || b.Waiting || b.TTY != "/dev/ttys072" || b.PID != 100 {
 		t.Errorf("busy session = %+v", b)
 	}
-	if i := got["idle"]; i.Busy || i.TTY != "/dev/ttys068" {
+	if i := got["idle"]; i.Busy || i.Waiting || i.TTY != "/dev/ttys068" {
 		t.Errorf("idle session = %+v", i)
+	}
+	if a := got["asking"]; a.Busy || !a.Waiting {
+		t.Errorf("a session at a permission prompt is waiting, not busy: %+v", a)
 	}
 }
 

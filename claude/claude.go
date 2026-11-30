@@ -293,8 +293,12 @@ type Live struct {
 	PID int
 	// TTY is the session's terminal device, such as /dev/ttys072.
 	TTY string
-	// Busy is set while Claude is working, rather than waiting for input.
+	// Busy is set while Claude is working.
 	Busy bool
+	// Waiting is set while Claude has stopped partway to ask for something,
+	// such as a permission prompt or an answer to a question. With neither
+	// set, Claude has finished and waits for the next message.
+	Waiting bool
 }
 
 // run runs a command and returns its stdout. Tests replace it.
@@ -330,7 +334,7 @@ func Running() (map[string]Live, error) {
 		if !ok || a.SessionID == "" {
 			continue
 		}
-		running[a.SessionID] = Live{PID: a.PID, TTY: tty, Busy: a.Status == "busy"}
+		running[a.SessionID] = Live{PID: a.PID, TTY: tty, Busy: a.Status == "busy", Waiting: a.Status == "waiting"}
 	}
 	return running, nil
 }

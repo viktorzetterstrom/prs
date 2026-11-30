@@ -135,9 +135,13 @@ type sessionTag struct {
 	style lipgloss.Style
 }
 
+// The mark's colours. A session asking for something gets GitHub's
+// attention yellow, as the queued label does: something you are waited on
+// for.
 var (
 	sessionSavedStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	sessionWaitingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+	sessionIdleStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+	sessionAskingStyle  = lipgloss.NewStyle().Foreground(ghAttention).Bold(true)
 	sessionWorkingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("173")).Bold(true)
 )
 
@@ -160,18 +164,27 @@ func (m model) busyTag() sessionTag {
 	return sessionTag{sessionFrames[m.frame%len(sessionFrames)], sessionWorkingStyle}
 }
 
-// sessionTag is sessionMark in orange and animated while the PR's session
-// runs and Claude is busy, in white while it runs and waits for input, and
-// dim for a session that is not running but can be resumed.
+// sessionTag is the mark of the PR's session, if it has one.
 func (m model) sessionTag(pr github.PR) sessionTag {
 	s, ok := m.sessionFor(pr)
-	switch {
-	case !ok:
+	if !ok {
 		return sessionTag{}
-	case s.running && s.live.Busy:
+	}
+	return m.liveTag(s.live, s.running)
+}
+
+// liveTag is a session's mark: orange and animated while Claude is busy in
+// it, yellow while it has stopped to ask for something, white while it
+// waits for the next message, and dim when it is not running but can be
+// resumed.
+func (m model) liveTag(l claude.Live, running bool) sessionTag {
+	switch {
+	case running && l.Busy:
 		return m.busyTag()
-	case s.running:
-		return sessionTag{sessionMark, sessionWaitingStyle}
+	case running && l.Waiting:
+		return sessionTag{sessionMark, sessionAskingStyle}
+	case running:
+		return sessionTag{sessionMark, sessionIdleStyle}
 	}
 	return sessionTag{sessionMark, sessionSavedStyle}
 }
@@ -557,13 +570,7 @@ func (m model) sessionTitle(s config.Session) string {
 // startedTag is the mark of a session started with n, coloured like a PR's.
 func (m model) startedTag(s config.Session) sessionTag {
 	l, running := m.running[s.ID]
-	switch {
-	case running && l.Busy:
-		return m.busyTag()
-	case running:
-		return sessionTag{sessionMark, sessionWaitingStyle}
-	}
-	return sessionTag{sessionMark, sessionSavedStyle}
+	return m.liveTag(l, running)
 }
 
 // renderSessionRow draws a session started with n: its mark and its title,
@@ -718,15 +725,18 @@ func demoSessions() sessionsMsg {
 	working := claude.Session{ID: "00000000-0000-4000-8000-000000000156", Dir: "/tmp", Updated: time.Now()}
 	waiting := claude.Session{ID: "00000000-0000-4000-8000-000000000141", Dir: "/tmp", Updated: time.Now()}
 	saved := claude.Session{ID: "00000000-0000-4000-8000-000000000142", Dir: "/tmp", Updated: time.Now()}
+	asking := claude.Session{ID: "00000000-0000-4000-8000-000000000140", Dir: "/tmp", Updated: time.Now()}
 	return sessionsMsg{
 		links: map[claude.PRKey][]claude.Session{
 			claude.Key(github.DemoRepos[0], 156): {working},
 			claude.Key(github.DemoRepos[1], 141): {waiting},
 			claude.Key(github.DemoRepos[0], 142): {saved},
+			claude.Key(github.DemoRepos[0], 140): {asking},
 		},
 		running: map[string]claude.Live{
 			working.ID: {PID: 1, TTY: "/dev/ttys001", Busy: true},
 			waiting.ID: {PID: 2, TTY: "/dev/ttys002"},
+			asking.ID:  {PID: 3, TTY: "/dev/ttys003", Waiting: true},
 		},
 	}
 }
