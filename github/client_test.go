@@ -166,6 +166,12 @@ func TestCheckoutFindsTheRootAndRepo(t *testing.T) {
 	if r, repo := Checkout(t.TempDir()); r != "" || repo != "" {
 		t.Fatalf("a directory outside git should give nothing, got %q %q", r, repo)
 	}
+	if repo := RepoOf(sub); repo != "Acme/Thing" {
+		t.Fatalf("RepoOf = %q, want Acme/Thing", repo)
+	}
+	if repo := RepoOf(t.TempDir()); repo != "" {
+		t.Fatalf("RepoOf outside git should give nothing, got %q", repo)
+	}
 }
 
 func TestSuggestReposDemo(t *testing.T) {

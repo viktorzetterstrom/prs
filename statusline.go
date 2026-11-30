@@ -73,10 +73,10 @@ func recordUsage(r io.Reader, now time.Time) {
 	_ = config.SaveUsage(u)
 }
 
-// statuslineCommand is the command Claude Code runs as its status line:
-// this binary, by its full path, as Claude Code may not have its folder on
-// its PATH.
-func statuslineCommand() (string, error) {
+// prsCommand is the command Claude Code runs to run prs's subcommand sub,
+// as its status line or as a hook: this binary, by its full path, as
+// Claude Code may not have its folder on its PATH.
+func prsCommand(sub string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -87,7 +87,7 @@ func statuslineCommand() (string, error) {
 	if strings.ContainsAny(exe, " '\"\\$`") {
 		exe = "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
 	}
-	return exe + " statusline", nil
+	return exe + " " + sub, nil
 }
 
 // installStatusline makes `prs statusline` Claude Code's status line in its
@@ -100,7 +100,7 @@ func installStatusline(stdout io.Writer) error {
 		return err
 	}
 	path := filepath.Join(dir, "settings.json")
-	command, err := statuslineCommand()
+	command, err := prsCommand("statusline")
 	if err != nil {
 		return err
 	}

@@ -363,6 +363,18 @@ func Checkout(dir string) (root, repo string) {
 	return root, repo
 }
 
+// RepoOf is the OWNER/REPO of the GitHub repo that dir is in a checkout
+// of, by its origin remote, or "" when it is in none. Unlike Checkout it
+// asks git once, as it does not need the checkout's root, so it is the one
+// to use where speed counts, as in a hook.
+func RepoOf(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	return repoFromRemote(string(out))
+}
+
 // repoFromRemote is the OWNER/REPO of a GitHub remote URL, or "".
 func repoFromRemote(url string) string {
 	m := remoteRepoRe.FindStringSubmatch(strings.TrimSpace(url))

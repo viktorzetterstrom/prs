@@ -186,3 +186,28 @@ func TestRunningWithoutClaudeIsAnError(t *testing.T) {
 		t.Fatal("expected an error when claude cannot be run")
 	}
 }
+
+func TestCustomTitleIsOnlyANameTheSessionWasGiven(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, lines ...string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	named := write("named.jsonl",
+		`{"type":"custom-title","customTitle":"first name","sessionId":"s"}`,
+		`{"type":"ai-title","aiTitle":"what claude thinks","sessionId":"s"}`,
+		`{"type":"custom-title","customTitle":"fix login","sessionId":"s"}`,
+	)
+	if got := CustomTitle(named); got != "fix login" {
+		t.Errorf("CustomTitle = %q, want the latest name it was given", got)
+	}
+	if got := CustomTitle(write("titled.jsonl", `{"type":"ai-title","aiTitle":"what claude thinks","sessionId":"s"}`)); got != "" {
+		t.Errorf("a title Claude wrote is no name: got %q", got)
+	}
+	if got := CustomTitle(filepath.Join(dir, "missing.jsonl")); got != "" {
+		t.Errorf("a missing transcript has no name: got %q", got)
+	}
+}

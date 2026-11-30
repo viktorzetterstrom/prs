@@ -19,7 +19,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 
 ## Layout
 
-- `main.go`, `list.go`, `repos.go`, `statusline.go`, `skill.go`: the CLI and its subcommands.
+- `main.go`, `list.go`, `repos.go`, `statusline.go`, `tabtitle.go`, `skill.go`: the CLI and its subcommands. `statusline` and `tabtitle` run inside Claude Code, as its status line and as a hook, so they print nothing Claude would read and never fail loudly. `settings.go` edits Claude Code's `settings.json` one top-level setting at a time, leaving the rest of the file as the user wrote it.
 - `skill/SKILL.md`: the Claude Code skill `prs skill install` installs, which teaches Claude the CLI. Keep it in step with the commands; an installed copy refreshes itself after an update.
 - `config/`: the files under `~/.config/prs`: `config.json` (repos and experimental settings), `sessions.json`, `usage.json`.
 - `github/`: everything asked of GitHub, through `gh`.

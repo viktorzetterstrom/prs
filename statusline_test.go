@@ -65,7 +65,7 @@ func TestStatuslineInstallAddsOnlyTheSetting(t *testing.T) {
 		t.Fatalf("install: %q %v", out, err)
 	}
 	data, _ := os.ReadFile(path)
-	command, _ := statuslineCommand()
+	command, _ := prsCommand("statusline")
 	quoted, _ := json.Marshal(command)
 	want := "{\n  \"statusLine\": {\"type\": \"command\", \"command\": " + string(quoted) + "}," + before[1:]
 	if string(data) != want {
