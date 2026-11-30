@@ -918,17 +918,22 @@ func (m model) View() string {
 	footer.WriteString("\n" + timestamp)
 	keys := []string{"←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open"}
 	if m.experimental.ClaudeSessions {
-		keys = append(keys, "s", "claude", "n", "new")
-		if _, ok := m.selectedWork(); ok {
+		// n starts a session for the repo, N one for the PR or stack.
+		keys = append(keys, "s", "claude", "n", "repo")
+		if pr, ok := m.selectedWork(); ok {
+			what := "pr"
+			if pr.Stack != nil {
+				what = "stack"
+			}
 			// The empty pair keeps r and c in a column of their own.
-			keys = append(keys, "N", "fresh", "", "")
+			keys = append(keys, "N", what, "", "")
 		}
 	}
 	keys = append(keys, "r", "refresh", "c", "config")
 	if row, ok := m.selectedRow(); ok && row.session != nil {
 		// A session's row has no Slack line or page; it has its own keys.
 		// The empty pair keeps r and c in a column of their own.
-		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "n", "new", "d", "remove", "", "", "r", "refresh", "c", "config"}
+		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "n", "repo", "d", "remove", "", "", "r", "refresh", "c", "config"}
 	}
 	switch m.mode {
 	case modeNewSession:

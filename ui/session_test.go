@@ -431,7 +431,7 @@ func TestNAsksForANameInTheReposFolder(t *testing.T) {
 func TestNOnAPRStartsNewWorkInItsRepo(t *testing.T) {
 	m := newSessionModel(t)
 	m, _ = send(m, key("end"))
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "n new") || !strings.Contains(v, "N fresh") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "n repo") || !strings.Contains(v, "N pr") {
 		t.Errorf("a PR's row should offer both n and N:\n%s", v)
 	}
 	m, _ = send(m, key("n"))
@@ -443,8 +443,8 @@ func TestNOnAPRStartsNewWorkInItsRepo(t *testing.T) {
 
 func TestShiftNOnAHeadingOnlyExplainsItself(t *testing.T) {
 	m := newSessionModel(t)
-	if strings.Contains(ansi.Strip(m.View()), "N fresh") {
-		t.Errorf("a heading has no PR, so N should not be offered:\n%s", ansi.Strip(m.View()))
+	if v := ansi.Strip(m.View()); strings.Contains(v, "N pr") || !strings.Contains(v, "n repo") {
+		t.Errorf("a heading has no PR, so only n should be offered:\n%s", v)
 	}
 	m, _ = send(m, key("N"))
 	if m.mode != modeList || !strings.Contains(m.View(), "N starts a fresh claude session for a pr or a stack") {
@@ -552,7 +552,11 @@ func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 		}
 	}
 	// N on a layer starts a fresh session for the whole stack.
-	m, _ = send(m, key("down"), key("down"), key("N"))
+	m, _ = send(m, key("down"), key("down"))
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "N stack") {
+		t.Errorf("on a layer, N should be offered for the stack:\n%s", v)
+	}
+	m, _ = send(m, key("N"))
 	if !strings.Contains(m.View(), "new claude session for #5's stack in") || !slices.Equal(m.sessionPRs, []int{5, 6}) {
 		t.Fatalf("N on a layer should be for the stack, bottom first: %v\n%s", m.sessionPRs, m.View())
 	}
