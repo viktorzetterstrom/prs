@@ -59,3 +59,11 @@ When stdout is not a terminal, `prs` prints a tab-separated list and exits inste
 | `prs --version`             | Print the installed version                                   |
 
 `prs skill` prints the skill instead, to read it or to give it to another agent. Once installed, the skill stays in step with `prs`: after an update, the next run of `prs` refreshes it.
+
+## Development
+
+`scripts/check` runs what CI runs on every push to `main`: `gofmt`, `go vet` and the tests with the race detector. To have it run before each push, turn on the repo's hooks once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```

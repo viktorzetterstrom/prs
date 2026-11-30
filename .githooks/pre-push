@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs scripts/check before a push, so main never gets a commit CI would
+# fail. A clone turns it on with: git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/scripts/check"

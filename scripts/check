@@ -1,0 +1,14 @@
+#!/bin/sh
+# check runs what CI runs: gofmt, go vet, and the tests with the race
+# detector. The pre-push hook in .githooks runs it before every push.
+set -eu
+cd "$(dirname "$0")/.."
+
+unformatted=$(gofmt -l .)
+if [ -n "$unformatted" ]; then
+	echo "these files need gofmt -w:" >&2
+	echo "$unformatted" >&2
+	exit 1
+fi
+go vet ./...
+go test -race ./...
