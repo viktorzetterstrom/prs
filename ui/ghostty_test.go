@@ -10,19 +10,16 @@ type fakeGhostty struct {
 	closes ghostty.Closed
 	err    error
 
-	// What was asked: the ttys focused and closed, each new tab as
-	// "dir: command", and each SetTitles call's titles, with the last one's
-	// prefixes in ours.
+	// What was asked: the ttys focused and closed, and each new tab as
+	// "dir: command".
 	focused []string
 	closed  []string
 	tabs    []string
-	titles  []map[string]string
-	ours    []string
 }
 
 // calls is how many calls Ghostty got.
 func (f *fakeGhostty) calls() int {
-	return len(f.focused) + len(f.closed) + len(f.tabs) + len(f.titles)
+	return len(f.focused) + len(f.closed) + len(f.tabs)
 }
 
 func (f *fakeGhostty) Focus(tty string) (bool, error) {
@@ -37,12 +34,6 @@ func (f *fakeGhostty) Close(tty string) (ghostty.Closed, error) {
 
 func (f *fakeGhostty) NewTab(dir, command string) error {
 	f.tabs = append(f.tabs, dir+": "+command)
-	return f.err
-}
-
-func (f *fakeGhostty) SetTitles(titles map[string]string, ours []string) error {
-	f.titles = append(f.titles, titles)
-	f.ours = ours
 	return f.err
 }
 

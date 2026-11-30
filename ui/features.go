@@ -4,8 +4,8 @@ import tea "github.com/charmbracelet/bubbletea"
 
 // This file is where the rest of the list calls into the experimental
 // features. Each feature keeps its state, messages, keys and drawing in a
-// file of its own: session.go for Claude sessions, tabtitles.go for repo
-// names in tab titles, and live.go for the running sessions both follow. It hooks into
+// file of its own: session.go for Claude sessions, with live.go for asking
+// which sessions run. It hooks into
 // the list only through the functions here, so a new feature is a new file
 // and a line in each hook it needs, and the list, config screen and
 // footer stay as they are. A hook checks the feature's setting, so a
@@ -17,7 +17,6 @@ func (m *model) updateFeatures(msg tea.Msg) (tea.Cmd, bool) {
 	for _, update := range []func(tea.Msg) (tea.Cmd, bool){
 		m.updateLive,
 		m.updateSessions,
-		m.updateTabTitles,
 	} {
 		if cmd, ok := update(msg); ok {
 			return cmd, true
@@ -92,31 +91,15 @@ func (m *model) prsArrived(msg refreshMsg) {
 func (m *model) shownChanged() tea.Cmd { return m.animate() }
 
 // wantsLive reports whether a feature follows the running sessions right
-// now, so they are polled (see live.go): the list shows a running session,
-// or the tabs are named after their repos.
+// now, so they are polled (see live.go): the list shows a running
+// session.
 func (m model) wantsLive() bool {
 	running, _ := m.shownLive()
-	return running || m.namingTabs()
+	return running
 }
 
 // liveChanged tells the features that follow the running sessions that
-// they were asked about again: the session marks move or stop, and the
-// tabs' titles follow.
+// they were asked about again: the session marks move or stop.
 func (m *model) liveChanged() tea.Cmd {
-	animate := m.animate()
-	tabs := m.syncTabs()
-	return tea.Batch(animate, tabs)
-}
-
-// configChanged tells the features the tracked repos or the settings
-// changed, as they are saved: the tabs are named, or given their own
-// titles back.
-func (m *model) configChanged() tea.Cmd {
-	return m.syncTabs()
-}
-
-// quitting lets the features tidy up as prs quits: the tabs get their own
-// titles back.
-func (m model) quitting() {
-	m.clearTabs()
+	return m.animate()
 }

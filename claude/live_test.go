@@ -44,9 +44,8 @@ func liveAgents(t *testing.T) []map[string]json.RawMessage {
 func TestLiveAgentsReportWhatRunningReads(t *testing.T) {
 	liveOnly(t)
 	agents := liveAgents(t)
-	named := 0
 	for _, a := range agents {
-		for _, field := range []string{"sessionId", "pid", "status", "cwd"} {
+		for _, field := range []string{"sessionId", "pid", "status"} {
 			if _, ok := a[field]; !ok {
 				t.Errorf("an entry has no %q; it has %v", field, slices.Sorted(maps.Keys(a)))
 			}
@@ -56,12 +55,6 @@ func TestLiveAgentsReportWhatRunningReads(t *testing.T) {
 		if status != "busy" && status != "idle" && status != "waiting" {
 			t.Errorf("status %q is none of the busy, idle and waiting prs knows", status)
 		}
-		if _, ok := a["name"]; ok {
-			named++
-		}
-	}
-	if named == 0 {
-		t.Errorf("no running session has a \"name\"; a session has one once Claude titles it, so try again in one that has had a message")
 	}
 
 	running, err := Running()
@@ -72,7 +65,7 @@ func TestLiveAgentsReportWhatRunningReads(t *testing.T) {
 		t.Error("claude agents lists sessions, but Running found none of them in a terminal")
 	}
 	for id, l := range running {
-		t.Logf("%s: pid %d on %s in %s, %q, busy=%v waiting=%v", id, l.PID, l.TTY, l.Dir, l.Name, l.Busy, l.Waiting)
+		t.Logf("%s: pid %d on %s, busy=%v waiting=%v", id, l.PID, l.TTY, l.Busy, l.Waiting)
 	}
 }
 
@@ -110,7 +103,7 @@ func TestLiveTranscriptsHaveWhatIndexReads(t *testing.T) {
 	found := ix.Find(ids)
 	for _, id := range ids {
 		if _, ok := found[id]; !ok {
-			t.Logf("running session %s (%q) has no transcript yet; fine if it has had no message", id, running[id].Name)
+			t.Logf("running session %s has no transcript yet; fine if it has had no message", id)
 		}
 	}
 	if len(ids) > 0 && len(found) == 0 {

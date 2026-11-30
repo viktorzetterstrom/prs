@@ -61,20 +61,13 @@ var experiments = []experiment{
 		about: "mark prs that have a claude code session; s opens it in a ghostty tab",
 		flag:  func(e *config.Experimental) *bool { return &e.ClaudeSessions },
 	},
-	{
-		name:  "repo in tab titles",
-		about: "start each claude session's ghostty tab title with its repo's name",
-		flag:  func(e *config.Experimental) *bool { return &e.RepoInTabTitles },
-	},
 }
 
 // applyChange persists the config and invalidates the view so the next
-// visit refetches with the new repos and settings. It tells the features
-// first, and returns what they make of it.
-func (m *model) applyChange() tea.Cmd {
+// visit refetches with the new repos and settings.
+func (m *model) applyChange() {
 	m.cfgDirty = true
 	m.gen++
-	cmd := m.configChanged()
 	m.saveConfig()
 	for i := range m.tabs {
 		m.tabs[i].reset()
@@ -82,7 +75,6 @@ func (m *model) applyChange() tea.Cmd {
 	if m.cfgCursor >= m.configRowCount() {
 		m.cfgCursor = max(0, m.configRowCount()-1)
 	}
-	return cmd
 }
 
 const suggestedTitle = "suggested from your recent prs"
@@ -209,11 +201,11 @@ func (m model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.trackRepo(repo)
 			}
-			return m, m.applyChange()
+			m.applyChange()
 		case i < len(experiments):
 			flag := experiments[i].flag(&m.experimental)
 			*flag = !*flag
-			return m, m.applyChange()
+			m.applyChange()
 		}
 	case "a":
 		m.mode = modeAddRepo
@@ -240,13 +232,12 @@ func (m model) updateAddRepo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeConfig
 		m.input.Blur()
-		var cmd tea.Cmd
 		if !slices.Contains(m.repos, repo) {
 			m.trackRepo(repo)
-			cmd = m.applyChange()
+			m.applyChange()
 		}
 		m.cfgCursor = slices.Index(m.configRows(), repo)
-		return m, cmd
+		return m, nil
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)

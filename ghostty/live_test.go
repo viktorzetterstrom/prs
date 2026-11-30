@@ -111,7 +111,6 @@ func TestLiveDictionaryHasWhatTheScriptsUse(t *testing.T) {
 	}
 	has("application", "front window", false)
 	has("terminal", "tty", false)
-	has("terminal", "name override", true)
 	has("surface configuration", "initial working directory", false)
 	has("surface configuration", "initial input", false)
 	for command, want := range map[string][]string{
@@ -146,7 +145,6 @@ func TestLiveScriptsCompile(t *testing.T) {
 		"focus":   focusScript(noTTY),
 		"close":   closeScript(noTTY),
 		"new tab": newTabScript(dir, "true"),
-		"titles":  titlesScript(map[string]string{noTTY: "🔵 x"}, []string{"🔵 "}),
 	} {
 		out, err := exec.Command("osacompile", "-o", filepath.Join(dir, "s.scpt"), "-e", script).CombinedOutput()
 		if err != nil {
@@ -166,11 +164,5 @@ func TestLiveScriptsRun(t *testing.T) {
 	}
 	if closed, err := app.Close(noTTY); err != nil || closed != ClosedNothing {
 		t.Errorf("Close on a tty no terminal has = %q, %v; want nothing closed", closed, err)
-	}
-	// A prefix no title has, so nothing is cleared, and a title for a tty
-	// no terminal has, so nothing is set; the script still reads every
-	// terminal's tty and title override.
-	if err := app.SetTitles(map[string]string{noTTY: "x"}, []string{"⁣prs live check "}); err != nil {
-		t.Errorf("SetTitles: %v", err)
 	}
 }

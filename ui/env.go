@@ -52,7 +52,6 @@ type terminal interface {
 	Focus(tty string) (bool, error)
 	Close(tty string) (ghostty.Closed, error)
 	NewTab(dir, command string) error
-	SetTitles(titles map[string]string, ours []string) error
 }
 
 // realEnv is the env prs runs with.

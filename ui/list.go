@@ -160,13 +160,11 @@ type model struct {
 
 	// What the experimental features keep, each in its own struct, defined
 	// in the feature's file: live is which Claude sessions run, which the
-	// session marks and tab titles both follow (live.go), sessions is the
-	// Claude sessions feature's (session.go), and tabTitles the repo in
-	// tab titles feature's (tabtitles.go). features.go is where the rest of
-	// the list calls into them.
-	live      liveSessions
-	sessions  sessionsState
-	tabTitles tabTitleState
+	// session marks follow (live.go), and sessions the Claude sessions
+	// feature's (session.go). features.go is where the rest of the list
+	// calls into them.
+	live     liveSessions
+	sessions sessionsState
 
 	// usage is the Claude usage `prs statusline` saved, once hasUsage is
 	// set. See usage.go.
@@ -950,7 +948,6 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 		spinner:     sp,
 		firstRun:    firstRun,
 		sessions:    newSessionsState(),
-		tabTitles:   tabTitleState{dirRepos: newRepoCache()},
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).
@@ -972,11 +969,7 @@ func Run(repos []string, currentRepo string, firstRun bool, experimental config.
 	m.experimental = experimental
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
-	final, err := p.Run()
-	if f, ok := final.(model); ok {
-		f.quitting()
-	}
-	if err != nil {
+	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("error running program: %w", err)
 	}
 	return nil

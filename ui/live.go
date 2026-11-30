@@ -8,10 +8,10 @@ import (
 	"github.com/viktorzetterstrom/prs/github"
 )
 
-// This file is which Claude Code sessions run right now. More than one
-// feature follows them: the session marks and tab titles. They share one
-// poll of `claude agents`, which runs while any of them wants it (see
-// wantsLive), and each hears when the answer comes in (see setRunning).
+// This file is which Claude Code sessions run right now, which the
+// session marks follow. It polls `claude agents` while a feature wants it
+// (see wantsLive), and tells the features when the answer comes in (see
+// setRunning).
 
 // liveSessions is which sessions run, by ID, as last asked at, and whether
 // a question is in flight.

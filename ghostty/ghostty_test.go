@@ -72,35 +72,6 @@ func TestNewTabTypesTheCommandInDir(t *testing.T) {
 	)
 }
 
-func TestSetTitlesSetsSomeAndClearsTheRestOfOurs(t *testing.T) {
-	scripts := stubRun(t, "", nil)
-	err := App{}.SetTitles(map[string]string{"/dev/ttys002": "🟢 two", "/dev/ttys001": "🔵 one"}, []string{"🔵 ", "🟢 "})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := (*scripts)[0]
-	contains(t, s,
-		`if y is "/dev/ttys001" then`,
-		`set name override of s to "🔵 one"`,
-		`else if y is "/dev/ttys002" then`,
-		`else if o starts with "🔵 " or o starts with "🟢 " then`,
-		`set name override of s to ""`,
-	)
-	if strings.Index(s, "ttys001") > strings.Index(s, "ttys002") {
-		t.Error("terminals should be listed in tty order, so the script is the same each time")
-	}
-
-	stubRun(t, "", nil)
-	if err := (App{}).SetTitles(nil, []string{"🔵 "}); err != nil {
-		t.Fatal(err)
-	}
-
-	scripts = stubRun(t, "", nil)
-	if err := (App{}).SetTitles(nil, nil); err != nil || len(*scripts) != 0 {
-		t.Errorf("with nothing to set or clear there is nothing to run: %v %v", *scripts, err)
-	}
-}
-
 func TestQuoteEscapes(t *testing.T) {
 	if got := quote(`a "b" \c`); got != `"a \"b\" \\c"` {
 		t.Fatalf("quote = %s", got)

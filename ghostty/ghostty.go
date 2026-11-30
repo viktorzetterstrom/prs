@@ -10,10 +10,8 @@ package ghostty
 
 import (
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 )
 
@@ -70,20 +68,6 @@ func (App) Close(tty string) (Closed, error) {
 // the command exits.
 func (App) NewTab(dir, command string) error {
 	_, err := run(newTabScript(dir, command))
-	return err
-}
-
-// SetTitles gives each terminal on a tty in titles that title, in place of
-// the one its programs set, and gives every other terminal whose title
-// starts with one of ours its own title back. ours is the prefixes of the
-// titles the caller sets, so it can clear the ones it no longer wants, and
-// ones it set before it last stopped.
-func (App) SetTitles(titles map[string]string, ours []string) error {
-	script := titlesScript(titles, ours)
-	if script == "" {
-		return nil
-	}
-	_, err := run(script)
 	return err
 }
 
@@ -145,39 +129,5 @@ func newTabScript(dir, command string) string {
 		new window with configuration ` + cfg + `
 	end if
 	activate
-end tell`
-}
-
-// titlesScript sets the title override of each Ghostty terminal on a tty
-// in titles, and clears it on any other terminal whose override starts
-// with one of ours.
-func titlesScript(titles map[string]string, ours []string) string {
-	var branches []string
-	for _, tty := range slices.Sorted(maps.Keys(titles)) {
-		branches = append(branches, "if y is "+quote(tty)+" then\n"+
-			"\t\t\t\t\tset name override of s to "+quote(titles[tty]))
-	}
-	if len(ours) > 0 {
-		var starts []string
-		for _, p := range ours {
-			starts = append(starts, "o starts with "+quote(p))
-		}
-		branches = append(branches, "if "+strings.Join(starts, " or ")+" then\n"+
-			"\t\t\t\t\tset name override of s to \"\"")
-	}
-	if len(branches) == 0 {
-		return ""
-	}
-	return `tell application "Ghostty"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in terminals of t
-				set y to tty of s
-				set o to name override of s
-				` + strings.Join(branches, "\n\t\t\t\telse ") + `
-				end if
-			end repeat
-		end repeat
-	end repeat
 end tell`
 }

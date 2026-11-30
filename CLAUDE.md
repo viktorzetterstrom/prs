@@ -28,13 +28,13 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 - `ui/`: the TUI.
   - `list.go`: the model, `Update` and `View`. `config.go`: the config screen. `row.go`: drawing a PR's row.
   - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, clipboard, browser, randomness).
-  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the shared poll of running Claude sessions. `session.go`: Claude sessions. `tabtitles.go`: repo names in Ghostty tab titles. `usage.go`: the Claude usage line.
+  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions. `usage.go`: the Claude usage line.
 
 ## Adding an experimental feature
 
 1. Add its setting to `config.Experimental`, as a `bool` with a camelCase JSON name and `omitempty`, and a row to `experiments` in `ui/config.go`.
 2. Put the feature in a file of its own in `ui/`: a state struct that the model holds as one field, its messages and an `update<Feature>(msg) (tea.Cmd, bool)` for them, its keys and drawing.
-3. Hook it in through `ui/features.go` only: register its update in `updateFeatures`, and add a line to each hook it needs (keys, legend, rows, fetches, config changes, live sessions, quitting). Each hook checks the setting, so the feature disappears when it is off. If no hook fits, add one there rather than reaching into `list.go`.
+3. Hook it in through `ui/features.go` only: register its update in `updateFeatures`, and add a line to each hook it needs (keys, legend, rows, fetches, live sessions). Each hook checks the setting, so the feature disappears when it is off. If no hook fits, add one there rather than reaching into `list.go`.
 4. Anything it needs from outside prs goes into `env`, with the real one in `realEnv` and one that fails the test in `testEnv`.
 5. Test it in `ui/<feature>_test.go`, and add its README entry under Experimental.
 6. If it reads something undocumented from another tool, fail soft and add a live check.

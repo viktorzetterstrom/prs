@@ -29,9 +29,6 @@ type Experimental struct {
 	// ClaudeSessions marks PRs that have a Claude Code session, and lets s
 	// open that session.
 	ClaudeSessions bool `json:"claudeSessions,omitempty"`
-	// RepoInTabTitles starts the title of each Claude Code session's
-	// Ghostty tab with its repo's name.
-	RepoInTabTitles bool `json:"repoInTabTitles,omitempty"`
 }
 
 func Path() (string, error) {

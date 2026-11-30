@@ -147,7 +147,7 @@ func TestRunningKeepsOnlySessionsInATerminal(t *testing.T) {
 		switch name {
 		case "claude":
 			return []byte(`[
-				{"kind":"interactive","sessionId":"busy","pid":100,"status":"busy","cwd":"/src/one","name":"fix login"},
+				{"kind":"interactive","sessionId":"busy","pid":100,"status":"busy"},
 				{"kind":"interactive","sessionId":"idle","pid":200,"status":"idle"},
 				{"kind":"interactive","sessionId":"ended","pid":300,"status":"idle"},
 				{"kind":"interactive","sessionId":"gone","pid":400,"status":"idle"},
@@ -167,7 +167,7 @@ func TestRunningKeepsOnlySessionsInATerminal(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("only the three sessions in a terminal should count: %+v", got)
 	}
-	if b := got["busy"]; !b.Busy || b.Waiting || b.TTY != "/dev/ttys072" || b.PID != 100 || b.Dir != "/src/one" || b.Name != "fix login" {
+	if b := got["busy"]; !b.Busy || b.Waiting || b.TTY != "/dev/ttys072" || b.PID != 100 {
 		t.Errorf("busy session = %+v", b)
 	}
 	if i := got["idle"]; i.Busy || i.Waiting || i.TTY != "/dev/ttys068" {
