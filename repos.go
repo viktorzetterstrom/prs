@@ -14,9 +14,9 @@ import (
 // runRepos handles `prs repos [add|rm OWNER/REPO…]`. Adding a repo that is
 // already tracked, or removing one that is not, is a no-op with a note on
 // stderr, so the commands are safe to repeat.
-func runRepos(args []string, stdout, stderr io.Writer) error {
+func runRepos(args []string, stdout, stderr io.Writer, demo bool) error {
 	if len(args) == 0 {
-		return listRepos(stdout, stderr)
+		return listRepos(stdout, stderr, demo)
 	}
 
 	sub, names := args[0], args[1:]
@@ -34,7 +34,7 @@ func runRepos(args []string, stdout, stderr io.Writer) error {
 			return usageError(fmt.Sprintf("expected OWNER/REPO, got %q", n))
 		}
 	}
-	if github.DemoMode {
+	if demo {
 		return errors.New("demo mode never changes the config")
 	}
 
@@ -79,8 +79,8 @@ func runRepos(args []string, stdout, stderr io.Writer) error {
 
 // listRepos prints the tracked repos one per line. With none tracked it says
 // on stderr what prs falls back to, so an empty stdout is not a mystery.
-func listRepos(stdout, stderr io.Writer) error {
-	if github.DemoMode {
+func listRepos(stdout, stderr io.Writer, demo bool) error {
+	if demo {
 		for _, r := range github.DemoRepos {
 			fmt.Fprintln(stdout, r)
 		}

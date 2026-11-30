@@ -260,7 +260,7 @@ func (m model) Init() tea.Cmd {
 	}
 	cmds = append(cmds,
 		tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }),
-		loadUsage,
+		m.loadUsage(),
 	)
 	return tea.Batch(cmds...)
 }
@@ -500,7 +500,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tickMsg:
-		cmds := []tea.Cmd{tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }), loadUsage}
+		cmds := []tea.Cmd{tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }), m.loadUsage()}
 		// Only the tab on screen refreshes; the other catches up when shown.
 		v := m.cur()
 		if m.mode == modeList && v.loaded && !v.loading && time.Since(v.lastUpdated) >= refreshInterval {
@@ -947,7 +947,7 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 		input:       ti,
 		spinner:     sp,
 		firstRun:    firstRun,
-		sessions:    newSessionsState(),
+		sessions:    newSessionsState(e),
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).
@@ -963,9 +963,14 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 // Run starts the interactive list. repos is the tracked set, currentRepo the
 // repo of the current directory (offered on the config screen), firstRun
 // opens on the repo picker and saves what is chosen when the user leaves it,
-// and experimental is the opt-in features from the config file.
-func Run(repos []string, currentRepo string, firstRun bool, experimental config.Experimental) error {
-	m := newModel(realEnv(), repos, currentRepo, firstRun)
+// experimental is the opt-in features from the config file, and demo runs
+// it on the demo's canned data, saving nothing.
+func Run(repos []string, currentRepo string, firstRun bool, experimental config.Experimental, demo bool) error {
+	e := realEnv()
+	if demo {
+		e = demoEnv()
+	}
+	m := newModel(e, repos, currentRepo, firstRun)
 	m.experimental = experimental
 
 	p := tea.NewProgram(m, tea.WithAltScreen())

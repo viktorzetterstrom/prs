@@ -32,13 +32,9 @@ func (m *model) ensureSuggestions() tea.Cmd {
 	return tea.Batch(m.fetchSuggestions(), m.spinner.Tick)
 }
 
+// saveConfig saves the repos and settings, which the demo's env does not.
 func (m *model) saveConfig() {
-	if github.DemoMode {
-		// Demo mode must never touch the real config file; the in-memory
-		// repo list still changes so the UI can be exercised.
-		return
-	}
-	m.cfgErr = config.Config{Repos: m.repos, Experimental: m.experimental}.Save()
+	m.cfgErr = m.env.saveConfig(config.Config{Repos: m.repos, Experimental: m.experimental})
 }
 
 // experiment is one row of the config screen's experimental section: an
@@ -249,7 +245,7 @@ func (m model) viewConfig() string {
 	b.WriteString(headerStyle.Render(titleStyle.Render("config")))
 	b.WriteString("\n")
 
-	if github.DemoMode {
+	if m.env.demo {
 		b.WriteString(timestampStyle.Render("demo mode: changes here are not saved."))
 		b.WriteString("\n\n")
 	}

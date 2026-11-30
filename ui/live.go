@@ -5,7 +5,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/viktorzetterstrom/prs/claude"
-	"github.com/viktorzetterstrom/prs/github"
 )
 
 // This file is which Claude Code sessions run right now, which the
@@ -37,9 +36,6 @@ type runningMsg struct {
 func (m model) fetchRunning() tea.Cmd {
 	runningNow := m.env.running
 	return func() tea.Msg {
-		if github.DemoMode {
-			return runningMsg{running: demoSessions().running}
-		}
 		running, _ := runningNow()
 		return runningMsg{running: running}
 	}

@@ -33,7 +33,6 @@ func TestMain(m *testing.M) {
 // runCLI runs prs as if stdout were a pipe, which is how an agent calls it.
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	t.Cleanup(func() { github.DemoMode = false })
 	var out, errOut bytes.Buffer
 	err = run(args, &out, &errOut, false)
 	return out.String(), errOut.String(), err
@@ -140,7 +139,7 @@ func TestJSONHasStackOnlyForLayers(t *testing.T) {
 
 func TestNoReposIsAnError(t *testing.T) {
 	var out, errOut bytes.Buffer
-	err := printPRs(nil, github.Options{}, &out, &errOut, true)
+	err := printPRs(nil, github.Options{}, github.GetPRs, &out, &errOut, true)
 	if err == nil || !strings.Contains(err.Error(), "prs repos add") {
 		t.Fatalf("expected a hint to add a repo, got %v", err)
 	}
@@ -258,9 +257,7 @@ func TestSkillDocumentsTheJSON(t *testing.T) {
 		}
 	}
 
-	github.DemoMode = true
-	t.Cleanup(func() { github.DemoMode = false })
-	prs, _ := github.GetPRs(github.DemoRepos, github.Options{Stacks: true})
+	prs, _ := github.DemoPRs(github.DemoRepos, github.Options{Stacks: true})
 	for _, pr := range prs {
 		if !strings.Contains(skillDoc, "`"+pr.Status()+"`") {
 			t.Errorf("skill/SKILL.md does not describe the %q status", pr.Status())

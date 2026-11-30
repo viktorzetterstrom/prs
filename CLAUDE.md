@@ -7,7 +7,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 - Commit on `main` with plain git, one commit per logical change; no branches or pull requests. Push to `origin main` when a change is done, and reinstall with `go install github.com/viktorzetterstrom/prs@<commit>` (with `GOPROXY=direct GONOSUMDB=github.com/viktorzetterstrom` where the Go proxy is blocked).
 - `scripts/check` runs gofmt, go vet and the tests with the race detector, as CI does on every push and the pre-push hook does before one (`git config core.hooksPath .githooks` turns the hook on). Run it before committing.
 - `scripts/check-live` checks prs against the Claude Code, Ghostty and GitHub on this machine (see Live checks). Run it after changing what prs reads from them.
-- `prs --demo` runs the UI on fake PRs and never writes a file, which is how to look at a change without touching real config.
+- `prs --demo` runs the UI on fake PRs and sessions and never writes a file, which is how to look at a change without touching real config. It is an `env` of its own (`ui/demo.go`), so it runs the same code as the real thing; never check for demo mode anywhere else.
 - README.md documents every key, command and experimental feature. Change it in the same commit as the behaviour.
 
 ## Style
@@ -27,7 +27,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 - `ghostty/`: what prs asks of Ghostty, as AppleScript run with osascript. Scripts live only here.
 - `ui/`: the TUI.
   - `list.go`: the model, `Update` and `View`. `config.go`: the config screen. `row.go`: drawing a PR's row.
-  - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, clipboard, browser, randomness).
+  - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, prs's own files, clipboard, browser). `demo.go`: the demo's env.
   - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions. `usage.go`: the Claude usage line.
 
 ## Adding an experimental feature
@@ -35,7 +35,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 1. Add its setting to `config.Experimental`, as a `bool` with a camelCase JSON name and `omitempty`, and a row to `experiments` in `ui/config.go`.
 2. Put the feature in a file of its own in `ui/`: a state struct that the model holds as one field, its messages and an `update<Feature>(msg) (tea.Cmd, bool)` for them, its keys and drawing.
 3. Hook it in through `ui/features.go` only: register its update in `updateFeatures`, and add a line to each hook it needs (keys, legend, rows, fetches, live sessions). Each hook checks the setting, so the feature disappears when it is off. If no hook fits, add one there rather than reaching into `list.go`.
-4. Anything it needs from outside prs goes into `env`, with the real one in `realEnv` and one that fails the test in `testEnv`.
+4. Anything it needs from outside prs goes into `env`, with the real one in `realEnv`, a canned or do-nothing one in `demoEnv`, and one that fails the test in `testEnv`.
 5. Test it in `ui/<feature>_test.go`, and add its README entry under Experimental.
 6. If it reads something undocumented from another tool, fail soft and add a live check.
 

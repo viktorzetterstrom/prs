@@ -350,7 +350,7 @@ func typeIn(m model, s string) model {
 // lookUp runs the checkout lookup n's prompt started and delivers its
 // result.
 func lookUp(m model) (model, tea.Cmd) {
-	return send(m, findCheckout(m.sessions.prompt.repo, m.sessions.prompt.prefer, m.sessions.index, m.env.checkout)())
+	return send(m, findCheckout(m.sessions.prompt.repo, m.sessions.prompt.prefer, m.env.transcripts, m.env.checkout)())
 }
 
 // In newSessionModel the selectable rows are: 0 heading one, 1 #1,

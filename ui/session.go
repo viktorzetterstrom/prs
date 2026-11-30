@@ -27,10 +27,9 @@ import (
 
 // sessionsState is what the Claude sessions feature keeps.
 type sessionsState struct {
-	// index reads the session transcripts, links is the sessions linked to
-	// each PR, started the sessions started with n, kept in sessions.json,
-	// and info what their transcripts say, by ID.
-	index   *claude.Index
+	// links is the sessions linked to each PR, started the sessions started
+	// with n, kept in sessions.json, and info what their transcripts say,
+	// by ID.
 	links   map[claude.PRKey][]claude.Session
 	started []config.Session
 	info    map[string]claude.Session
@@ -86,29 +85,23 @@ type sessionOpenedMsg struct {
 // looks up the sessions started with n. Whatever fails stays empty: the
 // marks are a convenience, not worth an error on screen.
 func (m model) fetchSessions() tea.Cmd {
-	ix, started, runningNow := m.sessions.index, m.startedIDs(), m.env.running
+	ix, started, runningNow := m.env.transcripts, m.startedIDs(), m.env.running
 	return func() tea.Msg {
-		if github.DemoMode {
-			return demoSessions()
-		}
 		running, _ := runningNow()
 		return sessionsMsg{links: ix.Links(), running: running, info: ix.Find(started)}
 	}
 }
 
 // newSessionsState is what the feature starts with: the sessions started
-// with n, from sessions.json, except in demo mode, which reads nothing. A
-// list that cannot be read starts empty; the next session started writes a
-// fresh one.
-func newSessionsState() sessionsState {
+// with n, from e's sessions.json. A list that cannot be read starts empty;
+// the next session started writes a fresh one.
+func newSessionsState(e env) sessionsState {
 	input := textinput.New()
 	input.Placeholder = "name it, or leave empty"
 	input.CharLimit = 100
 	input.Width = 40
-	s := sessionsState{index: claude.NewIndex(), prompt: sessionPrompt{input: input}}
-	if !github.DemoMode {
-		s.started, _ = config.LoadSessions()
-	}
+	s := sessionsState{prompt: sessionPrompt{input: input}}
+	s.started, _ = e.loadSessions()
 	return s
 }
 
@@ -306,13 +299,9 @@ func (m *model) forgetDone(open []github.PR) {
 	}
 }
 
-// saveSessions writes the sessions started with n, except in demo mode,
-// which never writes anything.
+// saveSessions writes the sessions started with n.
 func (m *model) saveSessions() {
-	if github.DemoMode {
-		return
-	}
-	if err := config.SaveSessions(m.sessions.started); err != nil {
+	if err := m.env.saveSessions(m.sessions.started); err != nil {
 		m.actionErr = fmt.Errorf("could not save the session list: %w", err)
 	}
 }
@@ -505,19 +494,16 @@ func (m model) workName(pr github.PR) string {
 // exits; a session already running in another terminal is left alone there.
 func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
 	switch {
-	case github.DemoMode:
-		m.notice = "demo mode: s would open " + what
-		return m, nil
 	case !sessionID.MatchString(s.ID):
 		m.actionErr = fmt.Errorf("unexpected claude session id %q", s.ID)
 		return m, nil
 	case m.env.ghostty != nil:
-		return m, openInGhostty(m.env.ghostty, s, what)
+		return m, openInGhostty(m.env.ghostty, m.env.exists, s, what)
 	case s.running:
 		m.notice = fmt.Sprintf("%s is already open in %s", what, s.live.TTY)
 		return m, nil
 	}
-	if _, err := os.Stat(s.Dir); err != nil {
+	if !m.env.exists(s.Dir) {
 		m.actionErr = fmt.Errorf("the session's folder is gone: %s", s.Dir)
 		return m, nil
 	}
@@ -527,7 +513,7 @@ func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
 // openInGhostty switches to the Ghostty tab a running session is in, found
 // by its terminal, or opens a new tab in the session's folder that resumes
 // it. Notices call the session what.
-func openInGhostty(g terminal, s prSession, what string) tea.Cmd {
+func openInGhostty(g terminal, exists func(string) bool, s prSession, what string) tea.Cmd {
 	return func() tea.Msg {
 		if s.running {
 			found, err := g.Focus(s.live.TTY)
@@ -539,7 +525,7 @@ func openInGhostty(g terminal, s prSession, what string) tea.Cmd {
 			}
 			return sessionOpenedMsg{}
 		}
-		if _, err := os.Stat(s.Dir); err != nil {
+		if !exists(s.Dir) {
 			return sessionOpenedMsg{err: fmt.Errorf("the session's folder is gone: %s", s.Dir)}
 		}
 		return openTab(g, s.Dir, "claude --resume "+s.ID)
@@ -581,7 +567,7 @@ type checkoutMsg struct {
 // after the repo beside each of those, since repos tend to be cloned side
 // by side. Each is asked for its git origin, with checkoutOf, which is
 // quick and needs no network.
-func findCheckout(repo, prefer string, ix *claude.Index, checkoutOf func(string) (string, string)) tea.Cmd {
+func findCheckout(repo, prefer string, ix transcripts, checkoutOf func(string) (string, string)) tea.Cmd {
 	return func() tea.Msg {
 		dirs := ix.Dirs()
 		if wd, err := os.Getwd(); err == nil {
@@ -661,7 +647,7 @@ func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 // checkout, in prefer first unless it is "".
 func (m *model) lookUpCheckout(repo, prefer string) tea.Cmd {
 	m.sessions.prompt.repo, m.sessions.prompt.prefer, m.sessions.prompt.dir, m.sessions.prompt.found, m.sessions.prompt.pending = repo, prefer, "", false, false
-	return findCheckout(repo, prefer, m.sessions.index, m.env.checkout)
+	return findCheckout(repo, prefer, m.env.transcripts, m.env.checkout)
 }
 
 // sessionPrompt is n's prompt, before the name typed so far.
@@ -717,14 +703,6 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.mode = modeList
 		m.sessions.prompt.input.Blur()
 		m.sessions.prompt.name = strings.TrimSpace(m.sessions.prompt.input.Value())
-		if github.DemoMode {
-			if m.sessions.prompt.work != "" {
-				m.notice = "demo mode: n would start a fresh claude session for " + m.sessions.prompt.work
-			} else {
-				m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessions.prompt.repo)
-			}
-			return m, nil
-		}
 		if !m.sessions.prompt.found {
 			m.sessions.prompt.pending = true
 			return m, nil
@@ -976,25 +954,4 @@ func (m *model) nextFrameOrStop() tea.Cmd {
 // needs a second to register as running.
 func afterOpening() tea.Cmd {
 	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return refreshSessionsMsg{} })
-}
-
-// demoSessions gives the demo PRs a session each in every state.
-func demoSessions() sessionsMsg {
-	working := claude.Session{ID: "00000000-0000-4000-8000-000000000156", Dir: "/tmp", Updated: time.Now()}
-	waiting := claude.Session{ID: "00000000-0000-4000-8000-000000000141", Dir: "/tmp", Updated: time.Now()}
-	saved := claude.Session{ID: "00000000-0000-4000-8000-000000000142", Dir: "/tmp", Updated: time.Now()}
-	asking := claude.Session{ID: "00000000-0000-4000-8000-000000000140", Dir: "/tmp", Updated: time.Now()}
-	return sessionsMsg{
-		links: map[claude.PRKey][]claude.Session{
-			claude.Key(github.DemoRepos[0], 156): {working},
-			claude.Key(github.DemoRepos[1], 141): {waiting},
-			claude.Key(github.DemoRepos[0], 142): {saved},
-			claude.Key(github.DemoRepos[0], 140): {asking},
-		},
-		running: map[string]claude.Live{
-			working.ID: {PID: 1, TTY: "/dev/ttys001", Busy: true},
-			waiting.ID: {PID: 2, TTY: "/dev/ttys002"},
-			asking.ID:  {PID: 3, TTY: "/dev/ttys003", Waiting: true},
-		},
-	}
 }

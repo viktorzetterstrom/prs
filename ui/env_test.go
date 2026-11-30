@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/viktorzetterstrom/prs/claude"
+	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
@@ -15,6 +16,8 @@ var errRefused = errors.New("refused in a test")
 
 // testEnv is an env that fails the test on every use, outside Ghostty: a
 // test sets up, in its model's env, the parts it expects prs to reach for.
+// prs's own files, Claude Code's transcripts and folder checks are the
+// real ones, in the temporary folders newTestModel sets up.
 func testEnv(t *testing.T) env {
 	t.Helper()
 	refuse := func(what string) {
@@ -58,6 +61,15 @@ func testEnv(t *testing.T) env {
 		browse: func(url string) error {
 			refuse("browser opening " + url)
 			return errRefused
+		},
+		transcripts:  claude.NewIndex(),
+		exists:       dirExists,
+		loadSessions: config.LoadSessions,
+		saveSessions: config.SaveSessions,
+		saveConfig:   func(c config.Config) error { return c.Save() },
+		usage: func() (config.Usage, bool) {
+			u, ok, _ := config.LoadUsage()
+			return u, ok
 		},
 	}
 }

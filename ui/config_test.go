@@ -246,11 +246,20 @@ func TestLeavingConfigAfterChangeRefetches(t *testing.T) {
 	}
 }
 
-func TestDemoModeNeverWritesConfig(t *testing.T) {
-	github.DemoMode = true
-	t.Cleanup(func() { github.DemoMode = false })
+// newDemoModel is a model on the demo's env, with prs's config in a fresh
+// temporary folder, so a test can see that nothing is written to it.
+func newDemoModel(t *testing.T, repos []string, currentRepo string, firstRun bool) model {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	return newModel(demoEnv(), repos, currentRepo, firstRun)
+}
 
-	m := newTestModel(t, []string{"example/platform"}, "")
+func TestDemoModeNeverWritesConfig(t *testing.T) {
+	m := newDemoModel(t, []string{"example/platform"}, "", false)
+	if v := m.viewConfig(); !strings.Contains(v, "demo mode: changes here are not saved") {
+		t.Errorf("the config screen should say nothing is saved:\n%s", v)
+	}
 	m, _ = send(m, key("c"), key(" ")) // untrack
 	m, _ = send(m, key("a"))
 	m = typeString(m, "example/added")
@@ -264,7 +273,7 @@ func TestDemoModeNeverWritesConfig(t *testing.T) {
 	}
 
 	// First-run flow in demo mode must not save either.
-	m = newFirstRunModel(t, []string{"example/platform"}, "example/platform")
+	m = newDemoModel(t, []string{"example/platform"}, "example/platform", true)
 	m, _ = send(m, key("esc"))
 	if _, found, _ := config.Load(); found {
 		t.Fatal("first-run demo must not create a config file")

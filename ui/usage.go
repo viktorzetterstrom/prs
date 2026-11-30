@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/viktorzetterstrom/prs/config"
-	"github.com/viktorzetterstrom/prs/github"
 )
 
 // This file shows the Claude usage that `prs statusline` saves, on a line
@@ -22,20 +21,11 @@ type usageMsg struct {
 
 // loadUsage reads the saved usage. It is a small file, read on every tick,
 // so a new report shows within a second.
-func loadUsage() tea.Msg {
-	if github.DemoMode {
-		return usageMsg{usage: demoUsage(time.Now()), ok: true}
-	}
-	u, ok, _ := config.LoadUsage()
-	return usageMsg{usage: u, ok: ok}
-}
-
-// demoUsage is a session well under way and a week close to its limit.
-func demoUsage(now time.Time) config.Usage {
-	return config.Usage{
-		Updated: now,
-		Session: &config.UsageWindow{Used: 32, Resets: now.Add(2*time.Hour + 20*time.Minute)},
-		Week:    &config.UsageWindow{Used: 81, Resets: now.Add(3 * 24 * time.Hour)},
+func (m model) loadUsage() tea.Cmd {
+	usage := m.env.usage
+	return func() tea.Msg {
+		u, ok := usage()
+		return usageMsg{usage: u, ok: ok}
 	}
 }
 

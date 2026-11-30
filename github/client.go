@@ -73,12 +73,9 @@ func (pr PR) ShortRepo() string {
 	return pr.Repo
 }
 
-// DemoMode short-circuits GetPRs to return canned data instead of shelling out
-// to `gh`. Used by the --demo CLI flag to preview the TUI without a network call.
-var DemoMode bool
-
-// DemoRepos is the repo list used when DemoMode is on, so the multi-repo UI
-// can be previewed without a config file.
+// DemoRepos is the repo list --demo tracks, so the multi-repo UI can be
+// previewed without a config file. DemoPRs, DemoClosedSince and
+// DemoSuggestRepos give canned data for them without a network call.
 var DemoRepos = []string{"example/platform", "example/config"}
 
 // prQuery fetches the caller's PRs in one repo that match a search filter. It goes through the
@@ -189,12 +186,20 @@ func (e RepoError) Error() string { return fmt.Sprintf("%s: %v", e.Repo, e.Err) 
 // them merged, most recently updated first, together with one error per repo
 // that failed.
 func GetPRs(repos []string, opts Options) ([]PR, []RepoError) {
-	prs, errs := fetchEach(repos, func(repo string) ([]PR, error) {
-		if DemoMode {
-			return demoPRs(repo, opts), nil
-		}
+	return newestFirst(fetchEach(repos, func(repo string) ([]PR, error) {
 		return searchPRs(repo, "is:open", opts.Stacks)
-	})
+	}))
+}
+
+// DemoPRs is GetPRs on the canned demo PRs.
+func DemoPRs(repos []string, opts Options) ([]PR, []RepoError) {
+	return newestFirst(fetchEach(repos, func(repo string) ([]PR, error) {
+		return demoPRs(repo, opts), nil
+	}))
+}
+
+// newestFirst sorts open PRs, most recently updated first.
+func newestFirst(prs []PR, errs []RepoError) ([]PR, []RepoError) {
 	sort.SliceStable(prs, func(a, b int) bool {
 		return prs[a].UpdatedAt.After(prs[b].UpdatedAt)
 	})
@@ -205,16 +210,31 @@ func GetPRs(repos []string, opts Options) ([]PR, []RepoError) {
 // closed at or after since, most recently closed first, together with one
 // error per repo that failed.
 func GetClosedSince(repos []string, since time.Time) ([]PR, []RepoError) {
-	prs, errs := fetchEach(repos, func(repo string) ([]PR, error) {
-		if DemoMode {
-			return demoClosedPRs(repo), nil
-		}
+	return closedLastFirst(fetchEach(repos, func(repo string) ([]PR, error) {
 		return searchPRs(repo, "is:closed closed:>="+since.UTC().Format(time.RFC3339), false)
-	})
+	}))
+}
+
+// DemoClosedSince is GetClosedSince on the canned demo PRs, all of which
+// closed within the last week.
+func DemoClosedSince(repos []string, _ time.Time) ([]PR, []RepoError) {
+	return closedLastFirst(fetchEach(repos, func(repo string) ([]PR, error) {
+		return demoClosedPRs(repo), nil
+	}))
+}
+
+// closedLastFirst sorts closed PRs, most recently closed first.
+func closedLastFirst(prs []PR, errs []RepoError) ([]PR, []RepoError) {
 	sort.SliceStable(prs, func(a, b int) bool {
 		return prs[a].ClosedAt.After(prs[b].ClosedAt)
 	})
 	return prs, errs
+}
+
+// DemoSuggestRepos is SuggestRepos for --demo: the demo repos and two
+// more.
+func DemoSuggestRepos() ([]string, error) {
+	return append(slices.Clone(DemoRepos), "example/archive", "example/docs"), nil
 }
 
 // fetchEach runs fetch for every repo concurrently, stamps each PR with its
@@ -293,9 +313,6 @@ func parsePRs(output []byte) ([]PR, error) {
 // SuggestRepos returns the repositories the current user has recently opened
 // PRs in, most recently active first. It backs the first-run repo picker.
 func SuggestRepos() ([]string, error) {
-	if DemoMode {
-		return append(slices.Clone(DemoRepos), "example/archive", "example/docs"), nil
-	}
 
 	output, err := runGH("search", "prs", "--author=@me", "--sort=updated", "--limit=100", "--json", "repository")
 	if err != nil {

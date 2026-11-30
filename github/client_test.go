@@ -48,10 +48,7 @@ func TestRemoteRepoRegex(t *testing.T) {
 }
 
 func TestGetPRsDemoMergesAndSortsAcrossRepos(t *testing.T) {
-	DemoMode = true
-	t.Cleanup(func() { DemoMode = false })
-
-	prs, errs := GetPRs(DemoRepos, Options{})
+	prs, errs := DemoPRs(DemoRepos, Options{})
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -75,11 +72,8 @@ func TestGetPRsDemoMergesAndSortsAcrossRepos(t *testing.T) {
 }
 
 func TestDemoStackOnlyWhenAskedFor(t *testing.T) {
-	DemoMode = true
-	t.Cleanup(func() { DemoMode = false })
-
 	layers := func(opts Options) []PR {
-		prs, _ := GetPRs(DemoRepos, opts)
+		prs, _ := DemoPRs(DemoRepos, opts)
 		var out []PR
 		for _, pr := range prs {
 			if pr.Stack != nil {
@@ -175,9 +169,7 @@ func TestCheckoutFindsTheRootAndRepo(t *testing.T) {
 }
 
 func TestSuggestReposDemo(t *testing.T) {
-	DemoMode = true
-	t.Cleanup(func() { DemoMode = false })
-	repos, err := SuggestRepos()
+	repos, err := DemoSuggestRepos()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,9 +273,7 @@ func TestParsePRsReadsStack(t *testing.T) {
 }
 
 func TestGetClosedSinceDemoIsNewestClosedFirst(t *testing.T) {
-	DemoMode = true
-	t.Cleanup(func() { DemoMode = false })
-	prs, errs := GetClosedSince(DemoRepos, time.Now().Add(-7*24*time.Hour))
+	prs, errs := DemoClosedSince(DemoRepos, time.Now().Add(-7*24*time.Hour))
 	if len(errs) != 0 || len(prs) != len(demoClosedAll()) {
 		t.Fatalf("expected all %d demo history PRs, got %d (errs %v)", len(demoClosedAll()), len(prs), errs)
 	}

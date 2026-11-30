@@ -57,11 +57,11 @@ type listJSON struct {
 // lines. Repos that fail do not hide the others; they are reported (in the
 // JSON, or on stderr) and turn the result into an error so the exit code
 // says something went wrong.
-func printPRs(repos []string, opts github.Options, stdout, stderr io.Writer, asJSON bool) error {
+func printPRs(repos []string, opts github.Options, fetch func([]string, github.Options) ([]github.PR, []github.RepoError), stdout, stderr io.Writer, asJSON bool) error {
 	if len(repos) == 0 {
 		return errors.New("no repos tracked; add one with `prs repos add OWNER/REPO`")
 	}
-	prs, errs := github.GetPRs(repos, opts)
+	prs, errs := fetch(repos, opts)
 
 	if asJSON {
 		if err := writeJSON(stdout, repos, prs, errs); err != nil {

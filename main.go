@@ -76,8 +76,7 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 		return nil
 	}
 
-	github.DemoMode = *demo
-	if !github.DemoMode {
+	if !*demo {
 		refreshSkill()
 	}
 
@@ -90,7 +89,7 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 	if cmd := fs.Args(); len(cmd) > 0 {
 		switch cmd[0] {
 		case "repos":
-			return runRepos(cmd[1:], stdout, stderr)
+			return runRepos(cmd[1:], stdout, stderr, *demo)
 		case "skill":
 			return runSkill(cmd[1:], stdout)
 		case "statusline":
@@ -103,17 +102,21 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 	}
 
 	currentRepo := ""
-	if !github.DemoMode {
+	if !*demo {
 		currentRepo = github.CurrentRepo()
 	}
-	cfg, configExists, err := resolveConfig(currentRepo)
+	cfg, configExists, err := resolveConfig(currentRepo, *demo)
 	if err != nil {
 		return err
 	}
 	if interactive && !*asJSON {
-		return ui.Run(cfg.Repos, currentRepo, !configExists, cfg.Experimental)
+		return ui.Run(cfg.Repos, currentRepo, !configExists, cfg.Experimental, *demo)
 	}
-	return printPRs(cfg.Repos, github.Options{Stacks: cfg.Experimental.Stacks}, stdout, stderr, *asJSON)
+	fetch := github.GetPRs
+	if *demo {
+		fetch = github.DemoPRs
+	}
+	return printPRs(cfg.Repos, github.Options{Stacks: cfg.Experimental.Stacks}, fetch, stdout, stderr, *asJSON)
 }
 
 // resolveConfig loads the config and settles its tracked-repo list: the
@@ -121,8 +124,8 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 // directory. The bool reports whether a config file existed, which decides
 // if the repo picker opens first. Demo mode never reads the file, so every
 // experimental setting starts off there.
-func resolveConfig(currentRepo string) (cfg config.Config, configExists bool, err error) {
-	if github.DemoMode {
+func resolveConfig(currentRepo string, demo bool) (cfg config.Config, configExists bool, err error) {
+	if demo {
 		return config.Config{Repos: slices.Clone(github.DemoRepos)}, true, nil
 	}
 	cfg, found, err := config.Load()
