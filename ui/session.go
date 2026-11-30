@@ -2,6 +2,7 @@ package ui
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -480,6 +481,9 @@ func (m model) confirmRemove() (tea.Model, tea.Cmd) {
 func (m model) removeQuestion() string {
 	q := fmt.Sprintf("remove %q", m.sessionTitle(m.removing))
 	if _, running := m.running[m.removing.ID]; running {
+		if inGhostty() {
+			return q + ", stop its claude session and close its tab?"
+		}
 		q += " and stop its claude session"
 	}
 	return q + "?"
@@ -503,24 +507,34 @@ func (m model) updateConfirmRemove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // sessionRemovedMsg reports a removal: whether the session was running and
-// was stopped.
+// was stopped, and what of its Ghostty terminal was closed: "tab", "split"
+// when other terminals stay in the tab, or "" for nothing. lingering says
+// Claude had not exited in time, so its terminal was left open.
 type sessionRemovedMsg struct {
-	title   string
-	stopped bool
-	err     error
+	title     string
+	stopped   bool
+	closed    string
+	lingering bool
+	err       error
 }
 
-// runningSessions is claude.Running and stopProcess sends a process
-// SIGTERM, which ends Claude like closing its terminal would; tests
-// replace both.
+// runningSessions is claude.Running, stopProcess sends a process SIGTERM,
+// which ends Claude like closing its terminal would, and processExited
+// says whether a process has ended; tests replace all three.
 var (
 	runningSessions = claude.Running
 	stopProcess     = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
+	processExited   = func(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
 )
 
-// stopSession stops session id if it runs. It asks Claude Code afresh which
-// process that is, rather than trusting what the last refresh saw, so it
-// never signals a process that has since become something else.
+// exitWait is how long stopSession waits for Claude to exit before it
+// closes the terminal Claude ran in. Tests shorten it.
+var exitWait = 5 * time.Second
+
+// stopSession stops session id if it runs, and in Ghostty closes the
+// terminal it ran in. It asks Claude Code afresh which process that is,
+// rather than trusting what the last refresh saw, so it never signals a
+// process that has since become something else.
 func stopSession(id, title string) tea.Cmd {
 	return func() tea.Msg {
 		running, err := runningSessions()
@@ -534,8 +548,35 @@ func stopSession(id, title string) tea.Cmd {
 		if err := stopProcess(l.PID); err != nil {
 			return sessionRemovedMsg{title: title, err: fmt.Errorf("removed %q but could not stop it: %w", title, err)}
 		}
-		return sessionRemovedMsg{title: title, stopped: true}
+		msg := sessionRemovedMsg{title: title, stopped: true}
+		if inGhostty() {
+			msg.closed, msg.lingering, msg.err = closeTerminal(l, title)
+		}
+		return msg
 	}
+}
+
+// closeTerminal closes the Ghostty terminal of session l once Claude has
+// exited, when only the shell that ran it is left, so Ghostty has no
+// running program to ask about. It says what it closed, as
+// sessionRemovedMsg does, and whether Claude was still running when it gave
+// up waiting.
+func closeTerminal(l claude.Live, title string) (closed string, lingering bool, err error) {
+	deadline := time.Now().Add(exitWait)
+	for !processExited(l.PID) {
+		if time.Now().After(deadline) {
+			return "", true, nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	res, err := runAppleScript(closeScript(l.TTY))
+	switch {
+	case err != nil:
+		return "", false, fmt.Errorf("removed %q and stopped it, but could not close its tab: %w", title, err)
+	case res == "tab" || res == "split":
+		return res, false, nil
+	}
+	return "", false, nil
 }
 
 // newSessionID makes a random version 4 UUID, which is what Claude Code
@@ -603,6 +644,28 @@ func focusScript(tty string) string {
 					focus s
 					activate
 					return "focused"
+				end if
+			end repeat
+		end repeat
+	end repeat
+end tell
+return "missing"`
+}
+
+// closeScript closes the Ghostty terminal on tty. It returns "tab" when that
+// was its tab's only terminal, so the tab closed with it, "split" when other
+// terminals stay in the tab, and "missing" when no Ghostty terminal is on
+// that tty.
+func closeScript(tty string) string {
+	return `tell application "Ghostty"
+	repeat with w in windows
+		repeat with t in tabs of w
+			repeat with s in terminals of t
+				if tty of s is ` + appleString(tty) + ` then
+					set onlyOne to (count of terminals of t) is 1
+					close s
+					if onlyOne then return "tab"
+					return "split"
 				end if
 			end repeat
 		end repeat

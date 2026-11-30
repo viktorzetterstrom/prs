@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -626,12 +627,52 @@ func TestStartedSessionsStayOutOfHistory(t *testing.T) {
 // Claude Code reports, and the returned slice records the PIDs signalled.
 func stubStopping(t *testing.T, running map[string]claude.Live) *[]int {
 	t.Helper()
-	origRunning, origStop := runningSessions, stopProcess
-	t.Cleanup(func() { runningSessions, stopProcess = origRunning, origStop })
+	origRunning, origStop, origExited := runningSessions, stopProcess, processExited
+	t.Cleanup(func() { runningSessions, stopProcess, processExited = origRunning, origStop, origExited })
 	var stopped []int
 	runningSessions = func() (map[string]claude.Live, error) { return running, nil }
 	stopProcess = func(pid int) error { stopped = append(stopped, pid); return nil }
+	processExited = func(pid int) bool { return slices.Contains(stopped, pid) }
 	return &stopped
+}
+
+func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
+	m, s := withStarted(t)
+	scripts := stubGhostty(t, true, "tab")
+	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
+	stopped := stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
+	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
+	if !strings.Contains(m.View(), `remove "new session", stop its claude session and close its tab?`) {
+		t.Fatalf("the question should say the tab closes too:\n%s", m.View())
+	}
+	m, cmd := send(m, key("y"))
+	m, _ = send(m, cmd())
+	if len(*stopped) != 1 || len(*scripts) != 1 || !strings.Contains((*scripts)[0], `if tty of s is "/dev/ttys040" then`) || !strings.Contains((*scripts)[0], "close s") {
+		t.Fatalf("Claude should be stopped, then its terminal closed: stopped=%v scripts=%v", *stopped, *scripts)
+	}
+	if !strings.Contains(m.View(), `removed "new session", stopped its claude session and closed its tab`) {
+		t.Fatalf("the footer should say so:\n%s", m.View())
+	}
+}
+
+func TestDLeavesTheTabWhileClaudeHasNotExited(t *testing.T) {
+	m, s := withStarted(t)
+	scripts := stubGhostty(t, true, "tab")
+	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
+	stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
+	processExited = func(int) bool { return false }
+	orig := exitWait
+	t.Cleanup(func() { exitWait = orig })
+	exitWait = 100 * time.Millisecond
+	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
+	m, cmd := send(m, key("y"))
+	m, _ = send(m, cmd())
+	if len(*scripts) != 0 {
+		t.Fatalf("a terminal Claude still runs in should be left alone, so Ghostty never asks about it: %v", *scripts)
+	}
+	if !strings.Contains(m.View(), "has not exited yet, so its tab stays open") {
+		t.Fatalf("the footer should say why the tab stayed:\n%s", m.View())
+	}
 }
 
 func TestDRemovesAStartedSessionAfterAsking(t *testing.T) {

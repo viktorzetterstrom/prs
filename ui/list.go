@@ -613,6 +613,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case msg.err != nil:
 			m.actionErr = msg.err
+		case msg.closed != "":
+			m.notice = fmt.Sprintf("removed %q, stopped its claude session and closed its %s", msg.title, msg.closed)
+		case msg.lingering:
+			m.notice = fmt.Sprintf("removed %q and stopped its claude session, which has not exited yet, so its tab stays open", msg.title)
 		case msg.stopped:
 			m.notice = fmt.Sprintf("removed %q and stopped its claude session", msg.title)
 		default:
