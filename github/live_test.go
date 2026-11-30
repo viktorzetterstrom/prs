@@ -3,16 +3,25 @@ package github
 import (
 	"os"
 	"testing"
+
+	"github.com/viktorzetterstrom/prs/config"
 )
 
-// TestGetPRsLive hits GitHub through gh. Opt in with PRS_LIVE_REPOS=owner/a,owner/b,
-// and add PRS_LIVE_STACKS=1 to ask for stacks too.
+// TestGetPRsLive hits GitHub through gh, for the repos in
+// PRS_LIVE_REPOS=owner/a,owner/b, or with PRS_LIVE=1 the repos the config
+// tracks. Add PRS_LIVE_STACKS=1 to ask for stacks too.
 func TestGetPRsLive(t *testing.T) {
-	spec := os.Getenv("PRS_LIVE_REPOS")
-	if spec == "" {
-		t.Skip("set PRS_LIVE_REPOS=owner/a,owner/b to run against GitHub")
+	repos := splitComma(os.Getenv("PRS_LIVE_REPOS"))
+	if len(repos) == 0 && os.Getenv("PRS_LIVE") != "" {
+		cfg, _, err := config.Load()
+		if err != nil {
+			t.Fatalf("could not read the config: %v", err)
+		}
+		repos = cfg.Repos
 	}
-	repos := splitComma(spec)
+	if len(repos) == 0 {
+		t.Skip("set PRS_LIVE=1 to run against GitHub for the repos you track, or PRS_LIVE_REPOS=owner/a,owner/b")
+	}
 	prs, errs := GetPRs(repos, Options{Stacks: os.Getenv("PRS_LIVE_STACKS") != ""})
 	for _, e := range errs {
 		t.Errorf("%v", e)

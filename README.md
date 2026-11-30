@@ -67,3 +67,5 @@ When stdout is not a terminal, `prs` prints a tab-separated list and exits inste
 ```sh
 git config core.hooksPath .githooks
 ```
+
+prs reads things that are not documented interfaces: Claude Code's `claude agents --json` and session transcripts, and Ghostty's AppleScript dictionary. The tests replace them, so an update to either can break prs without a test failing. `scripts/check-live` checks them against what is installed: that Claude Code still reports the fields prs reads, that Ghostty still has the classes, properties and commands its scripts use and that they compile and run, and that GitHub answers for the repos you track. It only reads; run it after updating Claude Code or Ghostty.
