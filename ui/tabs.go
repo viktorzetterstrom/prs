@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"strings"
 	"sync"
 
@@ -91,12 +90,10 @@ func leastUsed(used map[string]int, skip string) string {
 	return best
 }
 
-// pickColour picks one of n choices at random. Tests replace it.
-var pickColour = rand.IntN
-
 // newColour is another colour for repo than the one it has in colours: one
-// no other repo there has, while there is one left, picked at random.
-func newColour(repo string, colours map[string]string) string {
+// no other repo there has, while there is one left, picked at random with
+// pick, which picks one of n choices.
+func newColour(repo string, colours map[string]string, pick func(n int) int) string {
 	k := strings.ToLower(repo)
 	used := map[string]int{}
 	for r, c := range colours {
@@ -111,7 +108,7 @@ func newColour(repo string, colours map[string]string) string {
 			choices = append(choices, c.name)
 		}
 	}
-	return choices[pickColour(len(choices))]
+	return choices[pick(len(choices))]
 }
 
 // ensureColours gives every tracked repo a colour while tab colours are on,
@@ -135,7 +132,7 @@ func (m *model) recolour(repo string) tea.Cmd {
 	if colours == nil {
 		colours = map[string]string{}
 	}
-	colours[strings.ToLower(repo)] = newColour(repo, colours)
+	colours[strings.ToLower(repo)] = newColour(repo, colours, m.env.pick)
 	m.experimental.RepoColours = colours
 	m.saveConfig()
 	return m.syncTabs()
@@ -157,10 +154,9 @@ func withDot(dot, text string) string {
 	return dot + " " + text
 }
 
-// repoCache remembers which repo each folder is a checkout of, as
-// checkoutOf says, since sessions keep running in the same folders. A
-// folder that is no checkout is remembered as "". It is safe for
-// concurrent use.
+// repoCache remembers which repo each folder is a checkout of, since
+// sessions keep running in the same folders. A folder that is no checkout
+// is remembered as "". It is safe for concurrent use.
 type repoCache struct {
 	mu    sync.Mutex
 	repos map[string]string
@@ -168,8 +164,9 @@ type repoCache struct {
 
 func newRepoCache() *repoCache { return &repoCache{repos: map[string]string{}} }
 
-// repoOf is the OWNER/REPO dir is a checkout of, or "" when it is none.
-func (c *repoCache) repoOf(dir string) string {
+// repoOf is the OWNER/REPO dir is a checkout of, as checkoutOf says the
+// first time it is asked about dir, or "" when it is none.
+func (c *repoCache) repoOf(dir string, checkoutOf func(string) (string, string)) string {
 	if dir == "" {
 		return ""
 	}
@@ -216,7 +213,7 @@ type tabsMsg struct {
 // colouringTabs reports whether prs colours tabs: tab colours are on, and
 // prs runs in Ghostty, outside demo mode.
 func (m model) colouringTabs() bool {
-	return m.experimental.TabColours && inGhostty() && !github.DemoMode
+	return m.experimental.TabColours && m.env.ghostty != nil && !github.DemoMode
 }
 
 // syncTabs brings the Ghostty tabs of the running sessions in step with
@@ -227,7 +224,7 @@ func (m model) colouringTabs() bool {
 // it is done.
 func (m *model) syncTabs() tea.Cmd {
 	colouring := m.colouringTabs()
-	if !colouring && len(m.tabTitles) == 0 {
+	if m.env.ghostty == nil || !colouring && len(m.tabTitles) == 0 {
 		return nil
 	}
 	if m.tabsSyncing {
@@ -244,20 +241,21 @@ func (m *model) syncTabs() tea.Cmd {
 		}
 	}
 	running, applied, first, repos := m.running, m.tabTitles, !m.tabsSynced, m.dirRepos
+	g, checkout := m.env.ghostty, m.env.checkout
 	return func() tea.Msg {
 		titles := map[string]string{}
 		for _, l := range running {
 			if len(dots) == 0 || l.TTY == "" {
 				continue
 			}
-			if d := dots[strings.ToLower(repos.repoOf(l.Dir))]; d != "" {
+			if d := dots[strings.ToLower(repos.repoOf(l.Dir, checkout))]; d != "" {
 				titles[l.TTY] = tabTitle(d, l)
 			}
 		}
 		if !first && maps.Equal(titles, applied) {
 			return tabsMsg{titles: titles}
 		}
-		err := ghosttyApp.SetTitles(titles, tabPrefixes())
+		err := g.SetTitles(titles, tabPrefixes())
 		return tabsMsg{titles: titles, err: err}
 	}
 }
@@ -280,8 +278,8 @@ func (m *model) applyTabs(msg tabsMsg) tea.Cmd {
 
 // clearTabs gives the tabs prs coloured their own titles back, as it quits.
 func (m model) clearTabs() {
-	if len(m.tabTitles) > 0 || m.tabsSyncing {
-		_ = ghosttyApp.SetTitles(nil, tabPrefixes())
+	if m.env.ghostty != nil && (len(m.tabTitles) > 0 || m.tabsSyncing) {
+		_ = m.env.ghostty.SetTitles(nil, tabPrefixes())
 	}
 }
 

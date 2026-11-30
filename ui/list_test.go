@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,38 +13,21 @@ import (
 	"github.com/viktorzetterstrom/prs/github"
 )
 
+// newTestModel is a model of the list, with its config and Claude Code's
+// directory in fresh temporary ones, and an env that fails the test on
+// anything it was not set up for (see testEnv).
 func newTestModel(t *testing.T, repos []string, currentRepo string) model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	stubClipboard(t, nil)
-	refuseGhostty(t)
-	return newModel(repos, currentRepo, false)
-}
-
-// stubClipboard replaces the clipboard for the rest of the test. Writes
-// fail with err when it is non-nil; the returned func reports the last
-// text written.
-func stubClipboard(t *testing.T, err error) func() string {
-	t.Helper()
-	var last string
-	orig := writeClipboard
-	writeClipboard = func(s string) error {
-		if err != nil {
-			return err
-		}
-		last = s
-		return nil
-	}
-	t.Cleanup(func() { writeClipboard = orig })
-	return func() string { return last }
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	return newModel(testEnv(t), repos, currentRepo, false)
 }
 
 func newFirstRunModel(t *testing.T, repos []string, currentRepo string) model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	stubClipboard(t, nil)
-	refuseGhostty(t)
-	return newModel(repos, currentRepo, true)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	return newModel(testEnv(t), repos, currentRepo, true)
 }
 
 func key(s string) tea.KeyMsg {
@@ -400,6 +384,7 @@ func TestFirstFrameShowsLoadingSkeleton(t *testing.T) {
 	if strings.Contains(v, "no open pull requests") {
 		t.Fatalf("idle empty state must not flash before the first fetch:\n%s", v)
 	}
+	m.env.openPRs = func([]string, github.Options) ([]github.PR, []github.RepoError) { return nil, nil }
 	rm, ok := runForRefresh(m.Init())
 	if !ok {
 		t.Fatal("Init should start the fetch")
@@ -412,7 +397,7 @@ func TestFirstFrameShowsLoadingSkeleton(t *testing.T) {
 
 func TestCopyFailureIsShown(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	stubClipboard(t, errorf("no clipboard tool found"))
+	stubClipboard(&m, errorf("no clipboard tool found"))
 	m, _ = send(m, refreshMsg{prs: []github.PR{{Number: 1, Title: "x", Repo: "a/one", URL: "u"}}})
 	m, _ = send(m, key("enter"))
 	if m.copied {
@@ -429,7 +414,7 @@ func TestCopyFailureIsShown(t *testing.T) {
 
 func TestCopyWritesSlackLineAndClearsError(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	written := stubClipboard(t, nil)
+	written := stubClipboard(&m, nil)
 	pr := github.PR{Number: 1, Title: "x", Repo: "a/one", URL: "u"}
 	m, _ = send(m, refreshMsg{prs: []github.PR{pr}})
 	m.actionErr = errorf("could not open browser: nope")
@@ -443,10 +428,20 @@ func TestCopyWritesSlackLineAndClearsError(t *testing.T) {
 }
 
 func TestHistoryTabLoadsOnFirstVisitAndKeepsOpenList(t *testing.T) {
-	github.DemoMode = true
-	t.Cleanup(func() { github.DemoMode = false })
-	m := newTestModel(t, github.DemoRepos, "")
-	open := github.PR{Number: 1, Title: "still open", Repo: github.DemoRepos[0], State: "OPEN"}
+	repos := []string{"a/platform", "a/config"}
+	m := newTestModel(t, repos, "")
+	var since time.Time
+	m.env.closedPRs = func(got []string, s time.Time) ([]github.PR, []github.RepoError) {
+		if !slices.Equal(got, repos) {
+			t.Errorf("history should be fetched for the tracked repos, got %v", got)
+		}
+		since = s
+		return []github.PR{
+			{Number: 2, Title: "went in", Repo: repos[0], State: "MERGED"},
+			{Number: 3, Title: "given up", Repo: repos[1], State: "CLOSED"},
+		}, nil
+	}
+	open := github.PR{Number: 1, Title: "still open", Repo: repos[0], State: "OPEN"}
 	m, _ = send(m, refreshMsg{tab: tabOpen, prs: []github.PR{open}})
 
 	m, cmd := send(m, key("tab"))
@@ -457,10 +452,8 @@ func TestHistoryTabLoadsOnFirstVisitAndKeepsOpenList(t *testing.T) {
 	if !ok || msg.tab != tabHistory || len(msg.prs) == 0 {
 		t.Fatalf("the first visit should load history: ok=%v msg=%+v", ok, msg)
 	}
-	for _, pr := range msg.prs {
-		if s := pr.Status(); s != "merged" && s != "closed" {
-			t.Errorf("history has #%d with status %q", pr.Number, s)
-		}
+	if d := time.Since(since); d < historyWindow || d > historyWindow+time.Minute {
+		t.Errorf("history should reach back %v, got %v", historyWindow, d)
 	}
 	m, _ = send(m, msg)
 
@@ -531,7 +524,7 @@ func stackLayer(number, pos int, title string) github.PR {
 
 func TestStackLayersAreGatheredUnderAHeader(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	written := stubClipboard(t, nil)
+	written := stubClipboard(&m, nil)
 	middle := stackLayer(6, 2, "Middle layer")
 	middle.ReviewDecision = "REVIEW_REQUIRED"
 	bottom := stackLayer(5, 1, "Bottom layer")

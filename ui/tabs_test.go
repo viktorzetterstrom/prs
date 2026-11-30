@@ -44,10 +44,8 @@ func runFor[T tea.Msg](cmd tea.Cmd) (T, bool) {
 func tabsModel(t *testing.T) (model, *fakeGhostty) {
 	t.Helper()
 	m := newTestModel(t, []string{"a/one", "b/two"}, "")
-	g := stubGhostty(t, true)
-	orig := checkoutOf
-	t.Cleanup(func() { checkoutOf = orig })
-	checkoutOf = func(d string) (string, string) {
+	g := useGhostty(&m)
+	m.env.checkout = func(d string) (string, string) {
 		switch d {
 		case "/src/one":
 			return d, "a/one"
@@ -104,12 +102,10 @@ func TestReposKeepTheirColoursAndShareOutTheRest(t *testing.T) {
 }
 
 func TestANewColourIsOneNoOtherRepoHas(t *testing.T) {
-	orig := pickColour
-	t.Cleanup(func() { pickColour = orig })
 	offered := 0
-	pickColour = func(n int) int { offered = n; return n - 1 }
+	pick := func(n int) int { offered = n; return n - 1 }
 
-	got := newColour("A/One", map[string]string{"a/one": "blue", "b/two": "green"})
+	got := newColour("A/One", map[string]string{"a/one": "blue", "b/two": "green"}, pick)
 	if got != "brown" || offered != len(tabColours)-2 {
 		t.Errorf("got %q of %d choices; want the last of the %d colours neither repo has", got, offered, len(tabColours)-2)
 	}
@@ -118,17 +114,14 @@ func TestANewColourIsOneNoOtherRepoHas(t *testing.T) {
 	for i, c := range tabColours {
 		all["o/r"+string(rune('a'+i))] = c.name
 	}
-	if got := newColour("a/one", all); got == "blue" || offered != len(tabColours)-1 {
+	if got := newColour("a/one", all, pick); got == "blue" || offered != len(tabColours)-1 {
 		t.Errorf("with every colour taken, any but its own will do: got %q of %d", got, offered)
 	}
 }
 
 func TestTabColoursShowOnTheConfigScreenAndRPicksANewOne(t *testing.T) {
-	orig := pickColour
-	t.Cleanup(func() { pickColour = orig })
-	pickColour = func(n int) int { return n - 1 }
-
 	m := newTestModel(t, []string{"a/one", "b/two"}, "c/three")
+	m.env.pick = func(n int) int { return n - 1 }
 	m, _ = send(m, key("c"))
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "○ tab colours") || strings.Contains(v, "🔵") {
 		t.Fatalf("tab colours should be listed, off, with no colours shown:\n%s", v)
@@ -302,7 +295,7 @@ func TestTabsAreLeftAloneOutsideGhostty(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	m.experimental.TabColours = true
 	m.ensureColours()
-	// refuseGhostty fails the test on any call to Ghostty.
+	// The model is outside Ghostty: there is no Ghostty to call.
 	if _, _, ok := syncWith(t, m, map[string]claude.Live{"s1": {TTY: "/dev/ttys001", Dir: "/src/one"}}); ok {
 		t.Error("outside Ghostty there are no tabs to colour")
 	}

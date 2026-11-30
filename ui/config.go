@@ -16,9 +16,12 @@ type suggestMsg struct {
 	err   error
 }
 
-func fetchSuggestions() tea.Msg {
-	repos, err := github.SuggestRepos()
-	return suggestMsg{repos: repos, err: err}
+func (m model) fetchSuggestions() tea.Cmd {
+	suggest := m.env.suggest
+	return func() tea.Msg {
+		repos, err := suggest()
+		return suggestMsg{repos: repos, err: err}
+	}
 }
 
 func (m *model) ensureSuggestions() tea.Cmd {
@@ -26,7 +29,7 @@ func (m *model) ensureSuggestions() tea.Cmd {
 		return nil
 	}
 	m.suggestLoading = true
-	return tea.Batch(fetchSuggestions, m.spinner.Tick)
+	return tea.Batch(m.fetchSuggestions(), m.spinner.Tick)
 }
 
 func (m *model) saveConfig() {

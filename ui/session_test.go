@@ -215,8 +215,8 @@ func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
 		t.Error("a question in flight should not be asked again")
 	}
 
-	stubStopping(t, map[string]claude.Live{})
-	msg, ok := fetchRunning()().(runningMsg)
+	stubStopping(&m, map[string]claude.Live{})
+	msg, ok := m.fetchRunning()().(runningMsg)
 	if !ok {
 		t.Fatalf("fetchRunning should answer with a runningMsg, got %T", msg)
 	}
@@ -242,7 +242,7 @@ func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
 
 func TestSWithoutASessionSaysSo(t *testing.T) {
 	m := sessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, _ = send(m, key("end"), key("s"))
 	if !strings.Contains(m.View(), "no claude session for #4") || g.calls() != 0 {
 		t.Fatalf("s on a PR without a session should only say so:\n%s", m.View())
@@ -255,7 +255,7 @@ func TestSWithoutASessionSaysSo(t *testing.T) {
 
 func TestSInGhosttySwitchesToARunningSessionsTab(t *testing.T) {
 	m := sessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	g.found = true
 	m, cmd := send(m, key("s"))
 	if cmd == nil {
@@ -273,7 +273,7 @@ func TestSInGhosttySwitchesToARunningSessionsTab(t *testing.T) {
 
 func TestSInGhosttyNoticesASessionOutsideGhostty(t *testing.T) {
 	m := sessionModel(t)
-	stubGhostty(t, true)
+	useGhostty(&m)
 	m, cmd := send(m, key("down"), key("s"))
 	m, _ = send(m, cmd())
 	if !strings.Contains(m.notice, "#2's claude session is open in /dev/ttys020, outside ghostty") {
@@ -283,7 +283,7 @@ func TestSInGhosttyNoticesASessionOutsideGhostty(t *testing.T) {
 
 func TestSInGhosttyOpensATabForASavedSession(t *testing.T) {
 	m := sessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	cmd()
 	dir := m.links[claude.Key("a/one", 3)][0].Dir
@@ -294,16 +294,14 @@ func TestSInGhosttyOpensATabForASavedSession(t *testing.T) {
 
 func TestSOutsideGhosttyLeavesARunningSessionAlone(t *testing.T) {
 	m := sessionModel(t)
-	g := stubGhostty(t, false)
 	m, cmd := send(m, key("s"))
-	if cmd != nil || g.calls() != 0 || !strings.Contains(m.notice, "#1's claude session is already open in /dev/ttys010") {
+	if cmd != nil || !strings.Contains(m.notice, "#1's claude session is already open in /dev/ttys010") {
 		t.Fatalf("a session running elsewhere must not be opened twice: notice=%q cmd=%v", m.notice, cmd != nil)
 	}
 }
 
 func TestSOutsideGhosttyResumesASavedSessionHere(t *testing.T) {
 	m := sessionModel(t)
-	stubGhostty(t, false)
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	if cmd == nil || m.notice != "" || m.actionErr != nil {
 		t.Fatalf("s should hand the terminal to claude: cmd=%v notice=%q err=%v", cmd != nil, m.notice, m.actionErr)
@@ -314,7 +312,7 @@ func TestSOutsideGhosttyResumesASavedSessionHere(t *testing.T) {
 // checkouts only for a/two, at /work/two, where a past session ran.
 func newSessionModel(t *testing.T) model {
 	t.Helper()
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	m := newTestModel(t, []string{"a/one", "a/two"}, "")
 	dir := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "projects", "-work-two")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -322,15 +320,12 @@ func newSessionModel(t *testing.T) model {
 	if err := os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(`{"type":"user","cwd":"/work/two"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	orig := checkoutOf
-	t.Cleanup(func() { checkoutOf = orig })
-	checkoutOf = func(d string) (string, string) {
+	m.env.checkout = func(d string) (string, string) {
 		if d == "/work/two" {
 			return "/work/two", "A/Two"
 		}
 		return "", ""
 	}
-	m := newTestModel(t, []string{"a/one", "a/two"}, "")
 	m.experimental.ClaudeSessions = true
 	m, _ = send(m, refreshMsg{prs: []github.PR{
 		{Number: 1, Title: "In one", Repo: "a/one", State: "OPEN"},
@@ -355,7 +350,7 @@ func typeIn(m model, s string) model {
 // lookUp runs the checkout lookup n's prompt started and delivers its
 // result.
 func lookUp(m model) (model, tea.Cmd) {
-	return send(m, findCheckout(m.sessionRepo, m.sessionPrefer, m.sessionIndex)())
+	return send(m, findCheckout(m.sessionRepo, m.sessionPrefer, m.sessionIndex, m.env.checkout)())
 }
 
 // In newSessionModel the selectable rows are: 0 heading one, 1 #1,
@@ -363,7 +358,7 @@ func lookUp(m model) (model, tea.Cmd) {
 
 func TestHeadingsAreSelectableWithSessionsOn(t *testing.T) {
 	m := newSessionModel(t)
-	written := stubClipboard(t, nil)
+	written := stubClipboard(&m, nil)
 	if !strings.Contains(ansi.Strip(m.View()), "➤ one") {
 		t.Fatalf("the cursor should start on the first heading:\n%s", ansi.Strip(m.View()))
 	}
@@ -435,7 +430,7 @@ func TestShiftNOnAHeadingOnlyExplainsItself(t *testing.T) {
 
 func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	m := newSessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
 	if m.sessionRepo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
@@ -472,9 +467,9 @@ func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 
 func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 	m := newSessionModel(t)
-	stubGhostty(t, true)
+	useGhostty(&m)
 	// #2's old session ran in a checkout of its own.
-	checkoutOf = func(d string) (string, string) {
+	m.env.checkout = func(d string) (string, string) {
 		switch d {
 		case "/work/two-feature":
 			return "/work/two-feature", "a/two"
@@ -500,7 +495,7 @@ func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	m.experimental.ClaudeSessions, m.experimental.Stacks = true, true
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	dir := t.TempDir()
 	// Claude opened the top layer in this session, and the bottom one in an
 	// older one.
@@ -569,7 +564,7 @@ func TestSessionsForDoneWorkAreForgotten(t *testing.T) {
 
 func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, _ = send(m, key("down"), key("down"), key("n"))
 	m, _ = lookUp(m)
 	m = typeIn(m, "it's NOTO-1")
@@ -602,7 +597,7 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 
 func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 	m := newSessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, _ = send(m, key("end"), key("n"))
 	m, cmd := send(m, key("enter"))
 	if cmd != nil || g.calls() != 0 || !m.sessionPending {
@@ -620,7 +615,7 @@ func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 
 func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	m, _ = send(m, key("n"))
 	m, _ = lookUp(m)
 	m, cmd := send(m, key("enter"))
@@ -631,8 +626,8 @@ func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
 
 func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	g := stubGhostty(t, true)
-	checkoutOf = func(d string) (string, string) {
+	g := useGhostty(&m)
+	m.env.checkout = func(d string) (string, string) {
 		switch d {
 		case "/work/two":
 			return "/work/two", "a/two"
@@ -655,7 +650,6 @@ func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 
 func TestNOutsideGhosttyRunsClaudeHere(t *testing.T) {
 	m := newSessionModel(t)
-	stubGhostty(t, false)
 	m, _ = send(m, key("end"), key("n"))
 	m, _ = lookUp(m)
 	if _, cmd := send(m, key("enter")); cmd == nil {
@@ -752,7 +746,7 @@ func TestStartedSessionRowGoesOnceItHasAPR(t *testing.T) {
 
 func TestSOnAStartedSessionRowOpensIt(t *testing.T) {
 	m, s := withStarted(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	g.found = true
 	// Rows: 0 heading one, 1 #1, 2 heading two, 3 the session, 4 #2.
 	m, _ = send(m, key("down"), key("down"), key("down"))
@@ -784,25 +778,12 @@ func TestStartedSessionsStayOutOfHistory(t *testing.T) {
 	}
 }
 
-// stubStopping replaces what d uses to stop a session: running is what
-// Claude Code reports, and the returned slice records the PIDs signalled.
-func stubStopping(t *testing.T, running map[string]claude.Live) *[]int {
-	t.Helper()
-	origRunning, origStop, origExited := runningSessions, stopProcess, processExited
-	t.Cleanup(func() { runningSessions, stopProcess, processExited = origRunning, origStop, origExited })
-	var stopped []int
-	runningSessions = func() (map[string]claude.Live, error) { return running, nil }
-	stopProcess = func(pid int) error { stopped = append(stopped, pid); return nil }
-	processExited = func(pid int) bool { return slices.Contains(stopped, pid) }
-	return &stopped
-}
-
 func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
 	m, s := withStarted(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	g.closes = ghostty.ClosedTab
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
-	stopped := stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
+	stopped := stubStopping(&m, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	if !strings.Contains(m.View(), `remove "new session", stop its claude session and close its tab?`) {
 		t.Fatalf("the question should say the tab closes too:\n%s", m.View())
@@ -819,14 +800,12 @@ func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
 
 func TestDLeavesTheTabWhileClaudeHasNotExited(t *testing.T) {
 	m, s := withStarted(t)
-	g := stubGhostty(t, true)
+	g := useGhostty(&m)
 	g.closes = ghostty.ClosedTab
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
-	stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
-	processExited = func(int) bool { return false }
-	orig := exitWait
-	t.Cleanup(func() { exitWait = orig })
-	exitWait = 100 * time.Millisecond
+	stubStopping(&m, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
+	m.env.exited = func(int) bool { return false }
+	m.env.exitWait = 100 * time.Millisecond
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	m, cmd := send(m, key("y"))
 	m, _ = send(m, cmd())
@@ -840,7 +819,7 @@ func TestDLeavesTheTabWhileClaudeHasNotExited(t *testing.T) {
 
 func TestDRemovesAStartedSessionAfterAsking(t *testing.T) {
 	m, _ := withStarted(t)
-	stopped := stubStopping(t, map[string]claude.Live{})
+	stopped := stubStopping(&m, map[string]claude.Live{})
 	m, _ = send(m, key("down"), key("down"), key("down"))
 	if v := ansi.Strip(m.View()); !strings.Contains(v, "s open") || !strings.Contains(v, "d remove") || strings.Contains(v, "enter copy") {
 		t.Errorf("a session's row should show its own keys:\n%s", v)
@@ -866,7 +845,7 @@ func TestDStopsARunningSessionItRemoves(t *testing.T) {
 	m, s := withStarted(t)
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
 	// By the time y is pressed the session runs as another process.
-	stopped := stubStopping(t, map[string]claude.Live{s.ID: {PID: 4343, TTY: "/dev/ttys040"}})
+	stopped := stubStopping(&m, map[string]claude.Live{s.ID: {PID: 4343, TTY: "/dev/ttys040"}})
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	if !strings.Contains(m.View(), `remove "new session" and stop its claude session?`) {
 		t.Fatalf("the question should say it stops the session:\n%s", m.View())
@@ -883,7 +862,7 @@ func TestDStopsARunningSessionItRemoves(t *testing.T) {
 
 func TestAnyOtherKeyKeepsTheSession(t *testing.T) {
 	m, _ := withStarted(t)
-	stopped := stubStopping(t, map[string]claude.Live{})
+	stopped := stubStopping(&m, map[string]claude.Live{})
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	m, cmd := send(m, key("n"))
 	if cmd != nil || m.mode != modeList || len(m.started) != 1 || len(*stopped) != 0 {

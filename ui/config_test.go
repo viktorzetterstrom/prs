@@ -206,10 +206,14 @@ func TestAddRepoViaInput(t *testing.T) {
 }
 
 func TestLeavingConfigAfterChangeRefetches(t *testing.T) {
-	github.DemoMode = true
-	t.Cleanup(func() { github.DemoMode = false })
-
 	m := newTestModel(t, []string{"example/platform"}, "")
+	m.env.openPRs = func(repos []string, _ github.Options) ([]github.PR, []github.RepoError) {
+		var prs []github.PR
+		for i, r := range repos {
+			prs = append(prs, github.PR{Number: i + 1, Title: "a change", Repo: r, State: "OPEN"})
+		}
+		return prs, nil
+	}
 	m.tabs[tabOpen].loaded = true
 	m.tabs[tabOpen].prs = []github.PR{{Number: 1, Repo: "example/platform"}}
 

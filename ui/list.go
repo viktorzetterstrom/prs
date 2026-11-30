@@ -3,13 +3,10 @@ package ui
 import (
 	"errors"
 	"fmt"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/atotto/clipboard"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,10 +18,6 @@ import (
 )
 
 const refreshInterval = 30 * time.Second
-
-// writeClipboard is clipboard.WriteAll, swapped out by tests so they never
-// touch the real clipboard.
-var writeClipboard = clipboard.WriteAll
 
 var (
 	itemStyle         = lipgloss.NewStyle().PaddingLeft(4)
@@ -134,6 +127,9 @@ const (
 )
 
 type model struct {
+	// env is everything the model reaches outside prs for. See env.go.
+	env env
+
 	tabs   [tabCount]tabView
 	tab    tab
 	copied bool
@@ -246,30 +242,22 @@ func (m model) multiRepo() bool { return len(m.repos) > 1 }
 // cur is the tab on screen.
 func (m *model) cur() *tabView { return &m.tabs[m.tab] }
 
-func openInBrowser(url string) tea.Cmd {
-	return func() tea.Msg {
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", url)
-		case "windows":
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-		default:
-			cmd = exec.Command("xdg-open", url)
-		}
-		return openedMsg{err: cmd.Start()}
-	}
+func (m model) openInBrowser(url string) tea.Cmd {
+	browse := m.env.browse
+	return func() tea.Msg { return openedMsg{err: browse(url)} }
 }
 
-func fetchPRs(repos []string, gen int, t tab, opts github.Options) tea.Cmd {
-	repos = slices.Clone(repos)
+// fetchPRs loads tab t's PRs for the tracked repos.
+func (m model) fetchPRs(t tab) tea.Cmd {
+	repos, gen, opts := slices.Clone(m.repos), m.gen, m.fetchOptions()
+	openPRs, closedPRs := m.env.openPRs, m.env.closedPRs
 	return func() tea.Msg {
 		var prs []github.PR
 		var errs []github.RepoError
 		if t == tabHistory {
-			prs, errs = github.GetClosedSince(repos, time.Now().Add(-historyWindow))
+			prs, errs = closedPRs(repos, time.Now().Add(-historyWindow))
 		} else {
-			prs, errs = github.GetPRs(repos, opts)
+			prs, errs = openPRs(repos, opts)
 		}
 		return refreshMsg{gen: gen, tab: t, prs: prs, errs: errs}
 	}
@@ -297,9 +285,9 @@ func (m *model) startFetch() tea.Cmd {
 		return nil
 	}
 	m.cur().loading = true
-	cmds := []tea.Cmd{fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick}
+	cmds := []tea.Cmd{m.fetchPRs(m.tab), m.spinner.Tick}
 	if m.experimental.ClaudeSessions {
-		cmds = append(cmds, fetchSessions(m.sessionIndex, m.startedIDs()))
+		cmds = append(cmds, m.fetchSessions())
 	}
 	return tea.Batch(cmds...)
 }
@@ -308,19 +296,20 @@ func (m *model) startFetch() tea.Cmd {
 // by newModel, because Init runs on a copy of the model and any state it
 // changed would be lost.
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{
-		tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }),
-		loadUsage,
-	}
+	var cmds []tea.Cmd
 	if m.cur().loading {
-		cmds = append(cmds, fetchPRs(m.repos, m.gen, m.tab, m.fetchOptions()), m.spinner.Tick)
+		cmds = append(cmds, m.fetchPRs(m.tab), m.spinner.Tick)
 		if m.experimental.ClaudeSessions {
-			cmds = append(cmds, fetchSessions(m.sessionIndex, m.startedIDs()))
+			cmds = append(cmds, m.fetchSessions())
 		}
 	}
 	if m.suggestLoading {
-		cmds = append(cmds, fetchSuggestions, m.spinner.Tick)
+		cmds = append(cmds, m.fetchSuggestions(), m.spinner.Tick)
 	}
+	cmds = append(cmds,
+		tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }),
+		loadUsage,
+	)
 	return tea.Batch(cmds...)
 }
 
@@ -577,7 +566,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.pollLive() {
 			m.polling = true
-			cmds = append(cmds, fetchRunning())
+			cmds = append(cmds, m.fetchRunning())
 		}
 		// A tab switch or leaving the config screen can bring a busy session
 		// into view.
@@ -642,7 +631,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.experimental.ClaudeSessions {
 			return m, nil
 		}
-		return m, fetchSessions(m.sessionIndex, m.startedIDs())
+		return m, m.fetchSessions()
 
 	case sessionOpenedMsg:
 		m.notice, m.actionErr = msg.notice, msg.err
@@ -740,7 +729,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter", "y":
 			// Enter is the primary action; y is vim's "yank" for copy.
 			if text, ok := m.selectedSlack(); ok {
-				if err := writeClipboard(text); err != nil {
+				if err := m.env.copy(text); err != nil {
 					m.copied = false
 					m.actionErr = fmt.Errorf("could not copy: %w", err)
 					return m, nil
@@ -777,7 +766,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "o":
 			if url, ok := m.selectedURL(); ok {
 				m.actionErr = nil
-				return m, openInBrowser(url)
+				return m, m.openInBrowser(url)
 			}
 			return m, nil
 
@@ -1074,11 +1063,12 @@ func indent(s string, n int) string {
 	return pad + strings.ReplaceAll(s, "\n", "\n"+pad)
 }
 
-// newModel wires up the initial state. repos is the tracked list; on a first
-// run (no config file yet) the app opens on the repo picker. The current
-// directory's repo is pre-tracked by resolveRepos on a first run, so it shows
-// under "current directory" rather than "saved".
-func newModel(repos []string, currentRepo string, firstRun bool) model {
+// newModel wires up the initial state. e is what the model reaches outside
+// prs for, and repos the tracked list; on a first run (no config file yet)
+// the app opens on the repo picker. The current directory's repo is
+// pre-tracked by resolveRepos on a first run, so it shows under "current
+// directory" rather than "saved".
+func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 	sp := spinner.New()
 	// A horizontal dot that bounces left to right, so the loader lies flat
 	// on the line instead of the tall rotating braille block.
@@ -1105,6 +1095,7 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 	}
 
 	m := model{
+		env:          e,
 		width:        80,
 		repos:        repos,
 		savedRepos:   saved,
@@ -1137,7 +1128,7 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 // opens on the repo picker and saves what is chosen when the user leaves it,
 // and experimental is the opt-in features from the config file.
 func Run(repos []string, currentRepo string, firstRun bool, experimental config.Experimental) error {
-	m := newModel(repos, currentRepo, firstRun)
+	m := newModel(realEnv(), repos, currentRepo, firstRun)
 	m.experimental = experimental
 	// A repo tracked from the command line has no colour yet. It gets the
 	// same one each run until the next change on the config screen saves

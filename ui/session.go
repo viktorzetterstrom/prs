@@ -2,7 +2,6 @@ package ui
 
 import (
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,7 +9,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -47,15 +45,15 @@ type sessionOpenedMsg struct {
 }
 
 // fetchSessions reads the PR links, asks which sessions are running, and
-// looks up the sessions started with n, whose IDs are started. Whatever
-// fails stays empty: the marks are a convenience, not worth an error on
-// screen.
-func fetchSessions(ix *claude.Index, started []string) tea.Cmd {
+// looks up the sessions started with n. Whatever fails stays empty: the
+// marks are a convenience, not worth an error on screen.
+func (m model) fetchSessions() tea.Cmd {
+	ix, started, runningNow := m.sessionIndex, m.startedIDs(), m.env.running
 	return func() tea.Msg {
 		if github.DemoMode {
 			return demoSessions()
 		}
-		running, _ := claude.Running()
+		running, _ := runningNow()
 		return sessionsMsg{links: ix.Links(), running: running, info: ix.Find(started)}
 	}
 }
@@ -268,22 +266,6 @@ func (m model) liveTag(l claude.Live, running bool) sessionTag {
 	return sessionTag{sessionMark, sessionSavedStyle}
 }
 
-// terminal is the Ghostty app, which prs drives by tty; ghostty.App is the
-// real one.
-type terminal interface {
-	Focus(tty string) (bool, error)
-	Close(tty string) (ghostty.Closed, error)
-	NewTab(dir, command string) error
-	SetTitles(titles map[string]string, ours []string) error
-}
-
-// inGhostty reports whether prs runs in Ghostty, where s opens a session in
-// a tab of its own, and ghosttyApp drives Ghostty. Tests replace both.
-var (
-	inGhostty           = ghostty.Running
-	ghosttyApp terminal = ghostty.App{}
-)
-
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 
 // openSession is what s does: it opens the session of the PR, or the
@@ -339,8 +321,8 @@ func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
 	case !sessionID.MatchString(s.ID):
 		m.actionErr = fmt.Errorf("unexpected claude session id %q", s.ID)
 		return m, nil
-	case inGhostty():
-		return m, openInGhostty(s, what)
+	case m.env.ghostty != nil:
+		return m, openInGhostty(m.env.ghostty, s, what)
 	case s.running:
 		m.notice = fmt.Sprintf("%s is already open in %s", what, s.live.TTY)
 		return m, nil
@@ -355,10 +337,10 @@ func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
 // openInGhostty switches to the Ghostty tab a running session is in, found
 // by its terminal, or opens a new tab in the session's folder that resumes
 // it. Notices call the session what.
-func openInGhostty(s prSession, what string) tea.Cmd {
+func openInGhostty(g terminal, s prSession, what string) tea.Cmd {
 	return func() tea.Msg {
 		if s.running {
-			found, err := ghosttyApp.Focus(s.live.TTY)
+			found, err := g.Focus(s.live.TTY)
 			switch {
 			case err != nil:
 				return sessionOpenedMsg{err: fmt.Errorf("could not switch to the session's tab: %w", err)}
@@ -370,14 +352,14 @@ func openInGhostty(s prSession, what string) tea.Cmd {
 		if _, err := os.Stat(s.Dir); err != nil {
 			return sessionOpenedMsg{err: fmt.Errorf("the session's folder is gone: %s", s.Dir)}
 		}
-		return openTab(s.Dir, "claude --resume "+s.ID)
+		return openTab(g, s.Dir, "claude --resume "+s.ID)
 	}
 }
 
 // openTab opens a Ghostty tab in dir that runs command, and reports how it
 // went.
-func openTab(dir, command string) tea.Msg {
-	if err := ghosttyApp.NewTab(dir, command); err != nil {
+func openTab(g terminal, dir, command string) tea.Msg {
+	if err := g.NewTab(dir, command); err != nil {
 		return sessionOpenedMsg{err: fmt.Errorf("could not open a ghostty tab: %w", err)}
 	}
 	return sessionOpenedMsg{}
@@ -402,17 +384,14 @@ type checkoutMsg struct {
 	repo, dir string
 }
 
-// checkoutOf is github.Checkout; tests replace it.
-var checkoutOf = github.Checkout
-
 // findCheckout looks for a local checkout of repo, for a new session: first
 // prefer, the folder of the session a fresh one replaces, unless it is "",
 // then the directory prs was started in, then the directories Claude
 // sessions ran in, the most recently used first, and last a directory named
 // after the repo beside each of those, since repos tend to be cloned side
-// by side. Each is asked for its git origin, which is quick and needs no
-// network.
-func findCheckout(repo, prefer string, ix *claude.Index) tea.Cmd {
+// by side. Each is asked for its git origin, with checkoutOf, which is
+// quick and needs no network.
+func findCheckout(repo, prefer string, ix *claude.Index, checkoutOf func(string) (string, string)) tea.Cmd {
 	return func() tea.Msg {
 		dirs := ix.Dirs()
 		if wd, err := os.Getwd(); err == nil {
@@ -492,7 +471,7 @@ func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 // checkout, in prefer first unless it is "".
 func (m *model) lookUpCheckout(repo, prefer string) tea.Cmd {
 	m.sessionRepo, m.sessionPrefer, m.sessionDir, m.sessionFound, m.sessionPending = repo, prefer, "", false, false
-	return findCheckout(repo, prefer, m.sessionIndex)
+	return findCheckout(repo, prefer, m.sessionIndex, m.env.checkout)
 }
 
 // sessionPrompt is n's prompt, before the name typed so far.
@@ -593,10 +572,11 @@ func (m model) startSession() (tea.Model, tea.Cmd) {
 		args = append(args, "--name", name)
 		command += " --name " + shellQuote(name)
 	}
-	if !inGhostty() {
+	g := m.env.ghostty
+	if g == nil {
 		return m, runHere(dir, args...)
 	}
-	return m, func() tea.Msg { return openTab(dir, command) }
+	return m, func() tea.Msg { return openTab(g, dir, command) }
 }
 
 // confirmRemove is what d does on a session started with n: it asks before
@@ -616,7 +596,7 @@ func (m model) confirmRemove() (tea.Model, tea.Cmd) {
 func (m model) removeQuestion() string {
 	q := fmt.Sprintf("remove %q", m.sessionTitle(m.removing))
 	if _, running := m.running[m.removing.ID]; running {
-		if inGhostty() {
+		if m.env.ghostty != nil {
 			return q + ", stop its claude session and close its tab?"
 		}
 		q += " and stop its claude session"
@@ -636,7 +616,7 @@ func (m model) updateConfirmRemove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.started = slices.DeleteFunc(m.started, func(o config.Session) bool { return o.ID == s.ID })
 		m.saveSessions()
 		m.syncList()
-		return m, stopSession(s.ID, title)
+		return m, stopSession(m.env, s.ID, title)
 	}
 	return m, nil
 }
@@ -652,26 +632,13 @@ type sessionRemovedMsg struct {
 	err       error
 }
 
-// runningSessions is claude.Running, stopProcess sends a process SIGTERM,
-// which ends Claude like closing its terminal would, and processExited
-// says whether a process has ended; tests replace all three.
-var (
-	runningSessions = claude.Running
-	stopProcess     = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
-	processExited   = func(pid int) bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
-)
-
-// exitWait is how long stopSession waits for Claude to exit before it
-// closes the terminal Claude ran in. Tests shorten it.
-var exitWait = 5 * time.Second
-
 // stopSession stops session id if it runs, and in Ghostty closes the
 // terminal it ran in. It asks Claude Code afresh which process that is,
 // rather than trusting what the last refresh saw, so it never signals a
 // process that has since become something else.
-func stopSession(id, title string) tea.Cmd {
+func stopSession(e env, id, title string) tea.Cmd {
 	return func() tea.Msg {
-		running, err := runningSessions()
+		running, err := e.running()
 		if err != nil {
 			return sessionRemovedMsg{title: title}
 		}
@@ -679,12 +646,12 @@ func stopSession(id, title string) tea.Cmd {
 		if !ok {
 			return sessionRemovedMsg{title: title}
 		}
-		if err := stopProcess(l.PID); err != nil {
+		if err := e.stop(l.PID); err != nil {
 			return sessionRemovedMsg{title: title, err: fmt.Errorf("removed %q but could not stop it: %w", title, err)}
 		}
 		msg := sessionRemovedMsg{title: title, stopped: true}
-		if inGhostty() {
-			msg.closed, msg.lingering, msg.err = closeTerminal(l, title)
+		if e.ghostty != nil {
+			msg.closed, msg.lingering, msg.err = closeTerminal(e, l, title)
 		}
 		return msg
 	}
@@ -692,18 +659,18 @@ func stopSession(id, title string) tea.Cmd {
 
 // closeTerminal closes the Ghostty terminal of session l once Claude has
 // exited, when only the shell that ran it is left, so Ghostty has no
-// running program to ask about. It says what it closed, as
-// sessionRemovedMsg does, and whether Claude was still running when it gave
-// up waiting.
-func closeTerminal(l claude.Live, title string) (closed ghostty.Closed, lingering bool, err error) {
-	deadline := time.Now().Add(exitWait)
-	for !processExited(l.PID) {
+// running program to ask about. It waits up to e.exitWait, and says what it
+// closed, as sessionRemovedMsg does, and whether Claude was still running
+// when it gave up waiting.
+func closeTerminal(e env, l claude.Live, title string) (closed ghostty.Closed, lingering bool, err error) {
+	deadline := time.Now().Add(e.exitWait)
+	for !e.exited(l.PID) {
 		if time.Now().After(deadline) {
 			return ghostty.ClosedNothing, true, nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	closed, err = ghosttyApp.Close(l.TTY)
+	closed, err = e.ghostty.Close(l.TTY)
 	if err != nil {
 		return ghostty.ClosedNothing, false, fmt.Errorf("removed %q and stopped it, but could not close its tab: %w", title, err)
 	}
@@ -827,12 +794,13 @@ type runningMsg struct {
 
 // fetchRunning asks which sessions are running. Like fetchSessions, it
 // takes a failure for none.
-func fetchRunning() tea.Cmd {
+func (m model) fetchRunning() tea.Cmd {
+	runningNow := m.env.running
 	return func() tea.Msg {
 		if github.DemoMode {
 			return runningMsg{running: demoSessions().running}
 		}
-		running, _ := runningSessions()
+		running, _ := runningNow()
 		return runningMsg{running: running}
 	}
 }
