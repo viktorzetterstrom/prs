@@ -774,15 +774,55 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// hints renders a key legend like "↑/↓ move · enter copy · q quit". Only the
-// primary key for each action is listed; vim-style aliases (j/k, g/G, y) and
-// paging keys still work but are left to the README to keep the line short.
+// hintRows is how many lines the key legend takes.
+const hintRows = 2
+
+// hintGap is the space between the legend's columns.
+const hintGap = "   "
+
+// hints renders a key legend from key, action pairs, in columns hintRows
+// tall that read down and then across, so the keys stay easy to scan as
+// there get more of them:
+//
+//	←/→ switch   enter copy   r refresh
+//	↑/↓ move     o open       c config
+//
+// Keys that belong together go in one column; an empty pair leaves a gap
+// so the next group starts a column of its own. The legend always takes
+// hintRows lines, so the footer does not jump when the keys change. Only
+// the primary key for each action is listed; vim-style aliases (j/k, g/G,
+// y) and paging keys still work but are left to the README.
 func hints(pairs ...string) string {
-	parts := make([]string, 0, len(pairs)/2)
+	var cells []string
 	for i := 0; i+1 < len(pairs); i += 2 {
-		parts = append(parts, hintKeyStyle.Render(pairs[i])+" "+pairs[i+1])
+		cell := ""
+		if pairs[i] != "" {
+			cell = hintKeyStyle.Render(pairs[i]) + " " + pairs[i+1]
+		}
+		cells = append(cells, cell)
 	}
-	return hintStyle.Render(strings.Join(parts, " · "))
+	rows := make([]string, hintRows)
+	for start := 0; start < len(cells); start += hintRows {
+		column := cells[start:min(start+hintRows, len(cells))]
+		width := 0
+		for _, c := range column {
+			width = max(width, ansi.StringWidth(c))
+		}
+		for r := range rows {
+			cell := ""
+			if r < len(column) {
+				cell = column[r]
+			}
+			if start > 0 {
+				rows[r] += hintGap
+			}
+			rows[r] += cell + strings.Repeat(" ", width-ansi.StringWidth(cell))
+		}
+	}
+	for r := range rows {
+		rows[r] = hintStyle.Render(strings.TrimRight(rows[r], " "))
+	}
+	return strings.Join(rows, "\n")
 }
 
 // renderHeader draws the tab titles, the one on screen highlighted.
@@ -873,13 +913,14 @@ func (m model) View() string {
 	keys = append(keys, "r", "refresh", "c", "config")
 	if row, ok := m.selectedRow(); ok && row.session != nil {
 		// A session's row has no Slack line or page; it has its own keys.
-		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "d", "remove", "n", "new", "r", "refresh", "c", "config"}
+		// The empty pair keeps r and c in a column of their own.
+		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "n", "new", "d", "remove", "", "", "r", "refresh", "c", "config"}
 	}
 	switch m.mode {
 	case modeNewSession:
 		keys = []string{"enter", "start", "esc", "cancel"}
 		if len(m.repos) > 1 && m.sessionWork == "" {
-			keys = []string{"enter", "start", "tab", "next repo", "esc", "cancel"}
+			keys = append(keys, "tab", "next repo")
 		}
 	case modeConfirmRemove:
 		keys = []string{"y", "remove", "any other key", "keep"}
@@ -893,7 +934,8 @@ func (m model) View() string {
 // header, footer and key legend. Before the first WindowSizeMsg it is 16.
 func (m model) windowHeight() int {
 	if m.height > 0 {
-		return max(3, m.height-8)
+		// The header takes 2 lines, the footer 5 around the legend.
+		return max(3, m.height-7-hintRows)
 	}
 	return 16
 }

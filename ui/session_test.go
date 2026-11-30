@@ -836,7 +836,7 @@ func TestDRemovesAStartedSessionAfterAsking(t *testing.T) {
 	m, _ := withStarted(t)
 	stopped := stubStopping(t, map[string]claude.Live{})
 	m, _ = send(m, key("down"), key("down"), key("down"))
-	if v := ansi.Strip(m.View()); !strings.Contains(v, "s open · d remove") {
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "s open") || !strings.Contains(v, "d remove") || strings.Contains(v, "enter copy") {
 		t.Errorf("a session's row should show its own keys:\n%s", v)
 	}
 	m, _ = send(m, key("d"))

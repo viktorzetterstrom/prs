@@ -137,6 +137,31 @@ func TestNoReposShowsHint(t *testing.T) {
 	}
 }
 
+func TestKeyLegendStacksKeysInColumns(t *testing.T) {
+	legend := func(pairs ...string) string {
+		lines := strings.Split(ansi.Strip(hints(pairs...)), "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimRight(l, " ")
+		}
+		return strings.Join(lines, "\n")
+	}
+	got := legend("←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open", "r", "refresh")
+	want := "    ←/→ switch   enter copy   r refresh\n" +
+		"    ↑/↓ move     o open"
+	if got != want {
+		t.Errorf("keys should read down, then across:\n%s\nwant:\n%s", got, want)
+	}
+	// An empty pair leaves a gap, so the next group starts a column, and a
+	// short legend still takes every row.
+	got = legend("s", "open", "", "", "r", "refresh")
+	if want := "    s open   r refresh\n"; got != want {
+		t.Errorf("a gap should push r to the next column:\n%q", got)
+	}
+	if n := strings.Count(hints("y", "remove"), "\n") + 1; n != hintRows {
+		t.Errorf("a one-key legend should still take %d lines, took %d", hintRows, n)
+	}
+}
+
 func TestListShowsKeyHints(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	v := m.View()
@@ -250,7 +275,7 @@ func TestSingleRepoListIsFlat(t *testing.T) {
 
 func TestScrollWindowKeepsSelectionVisible(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	m, _ = send(m, tea.WindowSizeMsg{Width: 80, Height: 14}) // window = 6 lines
+	m, _ = send(m, tea.WindowSizeMsg{Width: 80, Height: 15}) // window = 6 lines
 	var prs []github.PR
 	for i := 1; i <= 20; i++ {
 		prs = append(prs, github.PR{Number: i, Title: "pr", Repo: "a/one"})
@@ -270,7 +295,7 @@ func TestScrollWindowKeepsSelectionVisible(t *testing.T) {
 
 func TestListNavigationKeys(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
-	m, _ = send(m, tea.WindowSizeMsg{Width: 80, Height: 28}) // window 20, page 10
+	m, _ = send(m, tea.WindowSizeMsg{Width: 80, Height: 29}) // window 20, page 10
 	var prs []github.PR
 	for i := 1; i <= 30; i++ {
 		prs = append(prs, github.PR{Number: i, Repo: "a/one"})
