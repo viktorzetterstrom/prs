@@ -2,7 +2,6 @@ package ui
 
 import (
 	"errors"
-	"math/rand/v2"
 	"os/exec"
 	"runtime"
 	"syscall"
@@ -45,8 +44,6 @@ type env struct {
 	// copy puts text on the clipboard, and browse opens a URL.
 	copy   func(text string) error
 	browse func(url string) error
-	// pick picks one of n choices at random.
-	pick func(n int) int
 }
 
 // terminal is the Ghostty app, which prs drives by tty; ghostty.App is the
@@ -71,7 +68,6 @@ func realEnv() env {
 		exitWait:  5 * time.Second,
 		copy:      clipboard.WriteAll,
 		browse:    browse,
-		pick:      rand.IntN,
 	}
 	if ghostty.Running() {
 		e.ghostty = ghostty.App{}

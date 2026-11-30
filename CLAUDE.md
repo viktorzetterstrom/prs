@@ -12,8 +12,8 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 
 ## Style
 
-- British spelling everywhere: identifiers, comments, interface text and commits (`colour`, `TabColours`).
-- Text in the TUI is lowercase and short: `no claude session for #4`, `r new colour`.
+- British spelling everywhere: identifiers, comments, interface text and commits (`colour`, `TestUsageColoursAFillingLimit`).
+- Text in the TUI is lowercase and short: `no claude session for #4`, `d remove`.
 - Every function, type and file has a doc comment in plain sentences, starting with its name, that says what it is and why it is so. Comments wrap at about 76 columns.
 - Commit messages: an imperative title under about 60 characters, then prose paragraphs on what changed and why, ending with the `Co-Authored-By` trailer. No bullet lists.
 
@@ -28,7 +28,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 - `ui/`: the TUI.
   - `list.go`: the model, `Update` and `View`. `config.go`: the config screen. `row.go`: drawing a PR's row.
   - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, clipboard, browser, randomness).
-  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the shared poll of running Claude sessions. `session.go`: Claude sessions. `tabcolours.go`: tab colours. `usage.go`: the Claude usage line.
+  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the shared poll of running Claude sessions. `session.go`: Claude sessions. `tabtitles.go`: repo names in Ghostty tab titles. `usage.go`: the Claude usage line.
 
 ## Adding an experimental feature
 
@@ -52,6 +52,6 @@ Tests named `…Live…` run only with `PRS_LIVE=1` (`scripts/check-live`). They
 ## Gotchas
 
 - Bubble Tea's model is a value. In `Update`, call a method that changes the model and returns a command before the `return`: `cmd := m.animate(); return m, cmd`. Go does not fix whether `m` or the call is evaluated first in `return m, m.animate()`, so the change can be lost.
-- Commands run later, on other goroutines. A command takes what it needs from the model and its `env` when it is made, and never changes the model. Maps the model shares, such as `RepoColours`, are replaced, never changed in place.
+- Commands run later, on other goroutines. A command takes what it needs from the model and its `env` when it is made, and never changes the model. Maps the model shares, such as `live.running`, are replaced, never changed in place.
 - The footer always has the same number of lines, so messages never move the legend. The legend (`hints`) is laid out in columns two keys tall; an empty pair `"", ""` ends a column early so the next group starts one of its own.
 - GitHub names are case-insensitive: compare repos with `strings.EqualFold`, and key maps by lower-cased `OWNER/REPO`.

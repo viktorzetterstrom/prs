@@ -160,13 +160,13 @@ type model struct {
 
 	// What the experimental features keep, each in its own struct, defined
 	// in the feature's file: live is which Claude sessions run, which the
-	// session marks and tab colours both follow (live.go), sessions is the
-	// Claude sessions feature's (session.go), and tabColours the tab
-	// colours feature's (tabcolours.go). features.go is where the rest of the
-	// list calls into them.
-	live       liveSessions
-	sessions   sessionsState
-	tabColours tabColourState
+	// session marks and tab titles both follow (live.go), sessions is the
+	// Claude sessions feature's (session.go), and tabTitles the repo in
+	// tab titles feature's (tabtitles.go). features.go is where the rest of
+	// the list calls into them.
+	live      liveSessions
+	sessions  sessionsState
+	tabTitles tabTitleState
 
 	// usage is the Claude usage `prs statusline` saved, once hasUsage is
 	// set. See usage.go.
@@ -836,7 +836,7 @@ func (m model) renderLoading() string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(sectionStyle.Render(m.repoHeading(repo, github.PR{Repo: repo}.ShortRepo())))
+		b.WriteString(sectionStyle.Render(github.PR{Repo: repo}.ShortRepo()))
 		b.WriteString("\n")
 		b.WriteString(line)
 	}
@@ -873,9 +873,9 @@ func (m model) renderRows() string {
 		case row.spacer:
 			lines[i] = ""
 		case row.heading != "" && selected:
-			lines[i] = selectedHeadingStyle.Render("➤ " + m.repoHeading(row.repo, row.heading))
+			lines[i] = selectedHeadingStyle.Render("➤ " + row.heading)
 		case row.heading != "":
-			lines[i] = sectionStyle.Render(m.repoHeading(row.repo, row.heading))
+			lines[i] = sectionStyle.Render(row.heading)
 		case row.empty:
 			lines[i] = emptyStyle.Render(m.emptyText(false))
 		case row.stack != nil:
@@ -950,7 +950,7 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 		spinner:     sp,
 		firstRun:    firstRun,
 		sessions:    newSessionsState(),
-		tabColours:  tabColourState{dirRepos: newRepoCache()},
+		tabTitles:   tabTitleState{dirRepos: newRepoCache()},
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).
@@ -970,10 +970,6 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 func Run(repos []string, currentRepo string, firstRun bool, experimental config.Experimental) error {
 	m := newModel(realEnv(), repos, currentRepo, firstRun)
 	m.experimental = experimental
-	// A repo tracked from the command line has no colour yet. It gets the
-	// same one each run until the next change on the config screen saves
-	// it; saving here could write down repos the config only falls back to.
-	m.ensureColours()
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()

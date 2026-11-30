@@ -29,13 +29,9 @@ type Experimental struct {
 	// ClaudeSessions marks PRs that have a Claude Code session, and lets s
 	// open that session.
 	ClaudeSessions bool `json:"claudeSessions,omitempty"`
-	// TabColours starts the title of each Claude Code session's Ghostty tab
-	// with its repo's colour.
-	TabColours bool `json:"tabColours,omitempty"`
-	// RepoColours is the colour each tracked repo was given for TabColours,
-	// by lower-cased OWNER/REPO, such as "green". Its maps are never changed
-	// in place, only replaced, so a copy of the struct is a copy of them.
-	RepoColours map[string]string `json:"repoColours,omitempty"`
+	// RepoInTabTitles starts the title of each Claude Code session's
+	// Ghostty tab with its repo's name.
+	RepoInTabTitles bool `json:"repoInTabTitles,omitempty"`
 }
 
 func Path() (string, error) {

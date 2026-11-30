@@ -59,10 +59,6 @@ func testEnv(t *testing.T) env {
 			refuse("browser opening " + url)
 			return errRefused
 		},
-		pick: func(int) int {
-			refuse("random pick")
-			return 0
-		},
 	}
 }
 

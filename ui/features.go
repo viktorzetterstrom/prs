@@ -4,8 +4,8 @@ import tea "github.com/charmbracelet/bubbletea"
 
 // This file is where the rest of the list calls into the experimental
 // features. Each feature keeps its state, messages, keys and drawing in a
-// file of its own: session.go for Claude sessions, tabcolours.go for tab
-// colours, and live.go for the running sessions both follow. It hooks into
+// file of its own: session.go for Claude sessions, tabtitles.go for repo
+// names in tab titles, and live.go for the running sessions both follow. It hooks into
 // the list only through the functions here, so a new feature is a new file
 // and a line in each hook it needs, and the list, config screen and
 // footer stay as they are. A hook checks the feature's setting, so a
@@ -17,7 +17,7 @@ func (m *model) updateFeatures(msg tea.Msg) (tea.Cmd, bool) {
 	for _, update := range []func(tea.Msg) (tea.Cmd, bool){
 		m.updateLive,
 		m.updateSessions,
-		m.updateTabColours,
+		m.updateTabTitles,
 	} {
 		if cmd, ok := update(msg); ok {
 			return cmd, true
@@ -93,15 +93,15 @@ func (m *model) shownChanged() tea.Cmd { return m.animate() }
 
 // wantsLive reports whether a feature follows the running sessions right
 // now, so they are polled (see live.go): the list shows a running session,
-// or the tabs are coloured.
+// or the tabs are named after their repos.
 func (m model) wantsLive() bool {
 	running, _ := m.shownLive()
-	return running || m.colouringTabs()
+	return running || m.namingTabs()
 }
 
 // liveChanged tells the features that follow the running sessions that
 // they were asked about again: the session marks move or stop, and the
-// tabs are coloured to match.
+// tabs' titles follow.
 func (m *model) liveChanged() tea.Cmd {
 	animate := m.animate()
 	tabs := m.syncTabs()
@@ -109,34 +109,10 @@ func (m *model) liveChanged() tea.Cmd {
 }
 
 // configChanged tells the features the tracked repos or the settings
-// changed, before they are saved: a newly tracked repo gets a colour, and
-// the tabs follow.
+// changed, as they are saved: the tabs are named, or given their own
+// titles back.
 func (m *model) configChanged() tea.Cmd {
-	m.ensureColours()
 	return m.syncTabs()
-}
-
-// repoHeading is how a repo's heading in the list reads: its name, after
-// its colour with tab colours on.
-func (m model) repoHeading(repo, name string) string {
-	return withDot(m.repoDot(repo), name)
-}
-
-// configRepoName is how a repo reads on the config screen, after its
-// checkmark: its name, after its colour with tab colours on.
-func (m model) configRepoName(repo string) string {
-	return m.colouredRepoName(repo)
-}
-
-// configKey handles a key on the config screen that a feature owns, and
-// reports whether one did: r, with tab colours on.
-func (m *model) configKey(key string) (tea.Cmd, bool) {
-	return m.recolourKey(key)
-}
-
-// configKeys is what features add to the config screen's key legend.
-func (m model) configKeys() []string {
-	return m.recolourKeys()
 }
 
 // quitting lets the features tidy up as prs quits: the tabs get their own

@@ -62,9 +62,9 @@ var experiments = []experiment{
 		flag:  func(e *config.Experimental) *bool { return &e.ClaudeSessions },
 	},
 	{
-		name:  "tab colours",
-		about: "start each claude session's ghostty tab title with its repo's colour",
-		flag:  func(e *config.Experimental) *bool { return &e.TabColours },
+		name:  "repo in tab titles",
+		about: "start each claude session's ghostty tab title with its repo's name",
+		flag:  func(e *config.Experimental) *bool { return &e.RepoInTabTitles },
 	},
 }
 
@@ -194,9 +194,6 @@ func (m model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfgCursor = cursor
 		return m, nil
 	}
-	if cmd, ok := m.configKey(key); ok {
-		return m, cmd
-	}
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -287,7 +284,7 @@ func (m model) viewConfig() string {
 			if slices.Contains(m.repos, repo) {
 				mark = checkedStyle.Render("✓")
 			}
-			line := mark + " " + m.configRepoName(repo)
+			line := mark + " " + repo
 			if row == m.cfgCursor && m.mode == modeConfig {
 				b.WriteString(repoSelectedStyle.Render("➤ " + line))
 			} else {
@@ -356,8 +353,7 @@ func (m model) viewConfig() string {
 			b.WriteString(errorStyle.Render(fmt.Sprintf("⚠ could not save config: %v", m.cfgErr)))
 			b.WriteString("\n")
 		}
-		keys := []string{"↑/↓", "move", "space", "toggle", "a", "add by name", "enter", "done"}
-		b.WriteString(hints(append(keys, m.configKeys()...)...))
+		b.WriteString(hints("↑/↓", "move", "space", "toggle", "a", "add by name", "enter", "done"))
 	}
 	return b.String()
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // This file is which Claude Code sessions run right now. More than one
-// feature follows them: the session marks and tab colours. They share one
+// feature follows them: the session marks and tab titles. They share one
 // poll of `claude agents`, which runs while any of them wants it (see
 // wantsLive), and each hears when the answer comes in (see setRunning).
 
