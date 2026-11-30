@@ -16,17 +16,17 @@ The binary lands in `$(go env GOPATH)/bin` (usually `~/go/bin`); make sure that 
 
 ## Usage
 
-| Key     | PR list              | Config screen            |
-| ------- | -------------------- | ------------------------ |
-| ← / →   | Switch tab           |                          |
-| ↑ / ↓   | Move                 | Move                     |
-| Enter   | Copy for Slack       | Done                     |
-| Space   |                      | Track / untrack repo     |
-| `a`     |                      | Add a repo by name       |
-| `o`     | Open in browser      |                          |
-| `r`     | Refresh              |                          |
-| `c`     | Open config          | Back to list             |
-| `q`     | Quit                 | Quit                     |
+| Key   | PR list         | Config screen                                 |
+| ----- | --------------- | --------------------------------------------- |
+| ← / → | Switch tab      |                                               |
+| ↑ / ↓ | Move            | Move                                          |
+| Enter | Copy for Slack  | Done                                          |
+| Space |                 | Track / untrack repo                          |
+| `a`   |                 | Add a repo by name                            |
+| `o`   | Open in browser |                                               |
+| `r`   | Refresh         | New colour for the repo (with tab colours on) |
+| `c`   | Open config     | Back to list                                  |
+| `q`   | Quit            | Quit                                          |
 
 Tab and Shift+Tab switch tabs too, and vim keys work (`h`/`l`, `j`/`k`, `g`/`G`, `y` to copy).
 
@@ -38,6 +38,7 @@ The config screen's experimental section has opt-in features that may change or 
 
 - **Stack support** asks GitHub which [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) each open PR belongs to. A stack's layers are listed together, bottom layer first, under a header row with their combined size, how many PRs the stack has and the status that most needs attention across them, such as `ci failing` before `needs review` before `draft`. Each layer starts with its position, such as `2.`, in the list and in the copied Slack line, so the layers read as a numbered list. Enter on the header copies the whole stack as the list shows it: the header's line, then each layer's.
 - **Claude sessions** marks PRs that have a [Claude Code](https://claude.com/claude-code) session with a `✻` after the status label: orange and pulsing like Claude Code's own spinner while Claude is busy in it, yellow when it has stopped partway to ask you something, such as a permission prompt or a question, white when it is done and waits for your next message, and dim when it is not running. While a session in the list runs, prs checks on it every few seconds, so the mark stops soon after Claude does. Claude Code links a session to a PR when Claude opens the PR with `gh pr create`. A stack is worked on in one session, so its mark is on the stack's header, and its layers have none. `s` opens the session, the newest when there are several, or a running one first: in [Ghostty](https://ghostty.org) it switches to the session's tab, or opens a new tab that resumes it; elsewhere it resumes the session in place, and the list comes back when Claude exits. On a stack's header or any of its layers, `s` opens the stack's session. `n` starts a session for new work in the repo the cursor is in; while this is on, repo headings can be selected too, so that works for a repo with no PRs. `N` on a PR or a stack starts a fresh session for that work instead, to replace one that has grown stale: it starts blank, in the folder the old one ran in if that is still a checkout of the repo, and from then on the mark and `s` follow it. The old session stays, so `claude --resume` can still find it. Name the session or leave the name empty; for new work, Tab picks another tracked repo. The prompt shows the folder the session will start in: the repo's local checkout, found from where prs and your Claude sessions have run and the folders beside those. A session for new work is listed in its repo, above the PRs, with the same mark and its name, which follows a `/rename` in Claude, or else the title Claude gives it, and `s` opens it. Once Claude opens a PR from it, the session's row gives way to the PR's, which gets its mark. `d` removes one from the list after asking, and stops it if it is running, and in Ghostty closes its tab once Claude has exited (only its split, if the tab has others); Claude's own record of the session is kept, so `claude --resume` can still find it. prs keeps these sessions in `~/.config/prs/sessions.json`, with the PR or stack a fresh session is for, since Claude Code links a session only to the PRs it opens. It forgets that a week after the session started, once none of those PRs is open. It reads Claude Code's own session files, whose format may change, so it is experimental.
+- **Tab colours** gives each tracked repo a colour and, when prs runs in [Ghostty](https://ghostty.org), starts the title of every running Claude Code session's tab with a dot in its repo's colour, such as `🔵 ✳ fix login`, so you can tell at a glance which repo a tab is working in. Ghostty has no colours for tabs, but macOS draws emoji in a tab's title in colour. The list's repo headings get the same dot, and so do the tracked repos on the config screen, where `r` gives the repo under the cursor a new colour, picked at random from those no other repo has. A newly tracked repo gets the first colour that is free. It follows every session Claude Code runs in a checkout of a tracked repo, not only the ones in the list, and works with Claude sessions on or off. Ghostty only lets prs replace a tab's title, not add to it, so prs writes the whole title itself, from what Claude Code says about the session: its name, after Claude's own glyph, `◐` while Claude works and `✳` otherwise, which stays still rather than spinning. prs checks on the sessions every few seconds, so a tab can be that far behind, and only while prs runs: when it quits, the tabs get back the titles Claude sets. If prs is stopped some other way, its next run clears the titles it left. The colours are kept in the config file.
 
 ### Claude usage
 

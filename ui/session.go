@@ -901,11 +901,11 @@ func fetchRunning() tea.Cmd {
 }
 
 // pollLive reports whether it is time to ask which sessions run: the list
-// shows a running session, the last answer is livePoll old, and no question
-// is in flight.
+// shows a running session or prs colours the tabs of every session, the
+// last answer is livePoll old, and no question is in flight.
 func (m model) pollLive() bool {
 	running, _ := m.shownLive()
-	return running && !m.polling && time.Since(m.runningAt) >= livePoll
+	return (running || m.colouringTabs()) && !m.polling && time.Since(m.runningAt) >= livePoll
 }
 
 // afterOpening refreshes the sessions a moment after one was opened: Claude

@@ -299,6 +299,11 @@ type Live struct {
 	// such as a permission prompt or an answer to a question. With neither
 	// set, Claude has finished and waits for the next message.
 	Waiting bool
+	// Dir is the folder the session runs in.
+	Dir string
+	// Name is what Claude Code calls the session: the name it was given, or
+	// else the title Claude wrote for it. It is "" until there is either.
+	Name string
 }
 
 // run runs a command and returns its stdout. Tests replace it.
@@ -334,7 +339,14 @@ func Running() (map[string]Live, error) {
 		if !ok || a.SessionID == "" {
 			continue
 		}
-		running[a.SessionID] = Live{PID: a.PID, TTY: tty, Busy: a.Status == "busy", Waiting: a.Status == "waiting"}
+		running[a.SessionID] = Live{
+			PID:     a.PID,
+			TTY:     tty,
+			Busy:    a.Status == "busy",
+			Waiting: a.Status == "waiting",
+			Dir:     a.Cwd,
+			Name:    a.Name,
+		}
 	}
 	return running, nil
 }
@@ -344,6 +356,8 @@ type agent struct {
 	SessionID string `json:"sessionId"`
 	PID       int    `json:"pid"`
 	Status    string `json:"status"`
+	Cwd       string `json:"cwd"`
+	Name      string `json:"name"`
 }
 
 func parseAgents(data []byte) ([]agent, error) {

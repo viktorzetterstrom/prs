@@ -182,6 +182,17 @@ type model struct {
 	// set. See usage.go.
 	usage    config.Usage
 	hasUsage bool
+	// The tab colours feature: dirRepos is the repo each session's folder
+	// is a checkout of, and tabTitles the title each Ghostty terminal was
+	// last given, by tty, once tabsSynced. tabsSyncing says a sync is in
+	// flight, and tabsAgain that another was asked for meanwhile. See
+	// tabs.go.
+	dirRepos    *repoCache
+	tabTitles   map[string]string
+	tabsSynced  bool
+	tabsSyncing bool
+	tabsAgain   bool
+
 	// started is the sessions started with n that have no PR yet, kept in
 	// sessions.json; sessionInfo is what their transcripts say, by ID.
 	started     []config.Session
@@ -605,8 +616,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionsMsg:
 		m.applySessions(msg)
 		m.runningAt = time.Now()
-		cmd := m.animate()
-		return m, cmd
+		animate := m.animate()
+		tabs := m.syncTabs()
+		return m, tea.Batch(animate, tabs)
 
 	case usageMsg:
 		m.usage, m.hasUsage = msg.usage, msg.ok
@@ -614,7 +626,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case runningMsg:
 		m.running, m.runningAt, m.polling = msg.running, time.Now(), false
-		cmd := m.animate()
+		animate := m.animate()
+		tabs := m.syncTabs()
+		return m, tea.Batch(animate, tabs)
+
+	case tabsMsg:
+		cmd := m.applyTabs(msg)
 		return m, cmd
 
 	case frameMsg:
@@ -979,7 +996,7 @@ func (m model) renderLoading() string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(sectionStyle.Render(github.PR{Repo: repo}.ShortRepo()))
+		b.WriteString(sectionStyle.Render(withDot(m.repoDot(repo), github.PR{Repo: repo}.ShortRepo())))
 		b.WriteString("\n")
 		b.WriteString(line)
 	}
@@ -1016,9 +1033,9 @@ func (m model) renderRows() string {
 		case row.spacer:
 			lines[i] = ""
 		case row.heading != "" && selected:
-			lines[i] = selectedHeadingStyle.Render("➤ " + row.heading)
+			lines[i] = selectedHeadingStyle.Render("➤ " + withDot(m.repoDot(row.repo), row.heading))
 		case row.heading != "":
-			lines[i] = sectionStyle.Render(row.heading)
+			lines[i] = sectionStyle.Render(withDot(m.repoDot(row.repo), row.heading))
 		case row.empty:
 			lines[i] = emptyStyle.Render(m.emptyText(false))
 		case row.stack != nil:
@@ -1097,6 +1114,7 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 		firstRun:     firstRun,
 		sessionIndex: claude.NewIndex(),
 		sessionInput: si,
+		dirRepos:     newRepoCache(),
 	}
 	if !github.DemoMode {
 		// A list that cannot be read starts empty; the next session started
@@ -1121,9 +1139,17 @@ func newModel(repos []string, currentRepo string, firstRun bool) model {
 func Run(repos []string, currentRepo string, firstRun bool, experimental config.Experimental) error {
 	m := newModel(repos, currentRepo, firstRun)
 	m.experimental = experimental
+	// A repo tracked from the command line has no colour yet. It gets the
+	// same one each run until the next change on the config screen saves
+	// it; saving here could write down repos the config only falls back to.
+	m.ensureColours()
 
 	p := tea.NewProgram(m, tea.WithAltScreen())
-	if _, err := p.Run(); err != nil {
+	final, err := p.Run()
+	if f, ok := final.(model); ok {
+		f.clearTabs()
+	}
+	if err != nil {
 		return fmt.Errorf("error running program: %w", err)
 	}
 	return nil
