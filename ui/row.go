@@ -251,26 +251,31 @@ func renderPR(pr github.PR, indent string, selected bool, layout rowLayout, tag 
 	title := fitTitle(pr.Title, layout.labelCol-labelGap-lead, layout)
 	str := leadText + title
 	width := lead + ansi.StringWidth(title)
-	if l, ok := statusLabels[pr.Status()]; ok {
+	l, ok := statusLabels[pr.Status()]
+	return selectable(labelAndTag(str, width, l, ok, tag, layout), selected)
+}
+
+// labelAndTag ends a row that is width cells wide with its label, if it
+// has one, in the shared column, and its session tag in the column after.
+func labelAndTag(str string, width int, l statusLabel, hasLabel bool, tag sessionTag, layout rowLayout) string {
+	if hasLabel {
 		str += labelAfter(width, l, layout)
 		width = max(width+labelGap, layout.labelCol) + ansi.StringWidth(l.text)
 	}
 	if tag.text != "" {
 		str += strings.Repeat(" ", max(labelGap, layout.tagCol()-width)) + tag.style.Render(tag.text)
 	}
-	return selectable(str, selected)
+	return str
 }
 
 // renderStackHeader draws the row above a stack's layers: their combined
-// size, how many PRs the stack has, and the stack's label in the shared
-// column.
-func renderStackHeader(layers []github.PR, selected bool, layout rowLayout) string {
+// size, how many PRs the stack has, the stack's label in the shared column,
+// and the session tag of the stack, which its layers go without.
+func renderStackHeader(layers []github.PR, selected bool, layout rowLayout, tag sessionTag) string {
 	stats, text := stackHeading(layers)
 	lead := ansi.StringWidth(stats) + 1
 	text = fitTitle(text, layout.labelCol-labelGap-lead, layout)
 	str := statsStyle.Render(stats) + " " + text
-	if l, ok := stackLabel(layers); ok {
-		str += labelAfter(lead+ansi.StringWidth(text), l, layout)
-	}
-	return selectable(str, selected)
+	l, ok := stackLabel(layers)
+	return selectable(labelAndTag(str, lead+ansi.StringWidth(text), l, ok, tag, layout), selected)
 }

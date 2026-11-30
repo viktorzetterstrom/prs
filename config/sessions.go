@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Session is a Claude Code session started from prs with n. The list shows
-// it in its repo until it has a PR or is removed.
+// Session is a Claude Code session started from prs with n. One started
+// for new work is listed in its repo until it has a PR or is removed.
 type Session struct {
 	ID   string `json:"id"`
 	Repo string `json:"repo"`
@@ -18,6 +18,11 @@ type Session struct {
 	// Dir is the checkout it was started in.
 	Dir     string    `json:"dir"`
 	Started time.Time `json:"started"`
+	// PRs is what a session started for open work is for: the number of a
+	// PR, or of each layer of a stack. Claude Code links a session only to
+	// the PRs it opens, so prs keeps this link itself. It is empty for new
+	// work.
+	PRs []int `json:"prs,omitempty"`
 }
 
 // SessionsPath is sessions.json, next to the config file.

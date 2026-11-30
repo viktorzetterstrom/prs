@@ -363,7 +363,7 @@ func typeIn(m model, s string) model {
 // lookUp runs the checkout lookup n's prompt started and delivers its
 // result.
 func lookUp(m model) (model, tea.Cmd) {
-	return send(m, findCheckout(m.sessionRepo, m.sessionIndex)())
+	return send(m, findCheckout(m.sessionRepo, m.sessionPrefer, m.sessionIndex)())
 }
 
 // In newSessionModel the selectable rows are: 0 heading one, 1 #1,
@@ -417,18 +417,140 @@ func TestNAsksForANameInTheReposFolder(t *testing.T) {
 	}
 }
 
-func TestNUsesTheRepoOfTheSelectedPR(t *testing.T) {
+func TestNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	m := newSessionModel(t)
+	scripts := stubGhostty(t, true, "")
 	m, _ = send(m, key("end"), key("n"))
-	if m.sessionRepo != "a/two" {
-		t.Fatalf("n on #2 should start in a/two, got %q", m.sessionRepo)
+	m, _ = lookUp(m)
+	if m.sessionRepo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
+		t.Fatalf("n on #2 should ask for a session for #2, in a/two:\n%s", m.View())
+	}
+	if strings.Contains(m.View(), "tab next repo") {
+		t.Errorf("a session for a PR starts in its repo, so tab should not be offered:\n%s", m.View())
+	}
+	if m, _ = send(m, key("tab")); m.sessionRepo != "a/two" {
+		t.Errorf("tab should leave a session for a PR in its repo, got %q", m.sessionRepo)
+	}
+	m, cmd := send(m, key("enter"))
+	cmd()
+	if len(*scripts) != 1 || len(m.started) != 1 || !slices.Equal(m.started[0].PRs, []int{2}) {
+		t.Fatalf("the session should start, remembered as #2's: %+v", m.started)
+	}
+	if saved, _ := config.LoadSessions(); len(saved) != 1 || !slices.Equal(saved[0].PRs, []int{2}) {
+		t.Fatalf("and be saved as #2's: %+v", saved)
+	}
+	v := ansi.Strip(m.View())
+	if strings.Contains(v, sessionMark+" new session") || !strings.HasSuffix(lineWith(t, v, "[#2]"), sessionMark) {
+		t.Fatalf("it should have no row of its own, and give #2 its mark:\n%s", v)
+	}
+	if s, ok := m.sessionFor(m.cur().ordered[1]); !ok || s.ID != m.started[0].ID {
+		t.Fatalf("s on #2 should open the new session, got %+v", s)
+	}
+	// Claude Code never links it to #2, which it did not open, so the next
+	// read of the sessions keeps it.
+	m, _ = send(m, sessionsMsg{})
+	if len(m.started) != 1 {
+		t.Fatal("a session for a PR should outlive a read of the sessions")
+	}
+}
+
+func TestFreshSessionReplacesAStaleOne(t *testing.T) {
+	m := newSessionModel(t)
+	stubGhostty(t, true, "")
+	// #2's old session ran in a checkout of its own.
+	checkoutOf = func(d string) (string, string) {
+		switch d {
+		case "/work/two-feature":
+			return "/work/two-feature", "a/two"
+		case "/work/two":
+			return "/work/two", "a/two"
+		}
+		return "", ""
+	}
+	stale := claude.Session{ID: savedID, Dir: "/work/two-feature", Updated: time.Now().Add(-72 * time.Hour)}
+	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {stale}}})
+	m, _ = send(m, key("end"), key("n"))
+	m, _ = lookUp(m)
+	if m.sessionDir != "/work/two-feature" {
+		t.Fatalf("the fresh session should start where the stale one ran, got %q", m.sessionDir)
+	}
+	m, cmd := send(m, key("enter"))
+	cmd()
+	if s, _ := m.sessionFor(m.cur().ordered[1]); s.ID == savedID || s.ID != m.started[0].ID {
+		t.Fatalf("#2's session should now be the fresh one, got %s", s.ID)
+	}
+}
+
+func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
+	m := newTestModel(t, []string{"a/one"}, "")
+	m.experimental.ClaudeSessions, m.experimental.Stacks = true, true
+	scripts := stubGhostty(t, true, "")
+	dir := t.TempDir()
+	// Claude opened the top layer in this session, and the bottom one in an
+	// older one.
+	m, _ = send(m,
+		refreshMsg{prs: []github.PR{stackLayer(6, 2, "Top layer"), stackLayer(5, 1, "Bottom layer")}},
+		sessionsMsg{links: map[claude.PRKey][]claude.Session{
+			claude.Key("a/one", 6): {{ID: savedID, Dir: dir, Updated: time.Now()}},
+			claude.Key("a/one", 5): {{ID: idleID, Dir: dir, Updated: time.Now().Add(-time.Hour)}},
+		}})
+	v := ansi.Strip(m.View())
+	if !strings.HasSuffix(lineWith(t, v, "(+30/-3)"), sessionMark) {
+		t.Fatalf("the stack's header should carry its mark:\n%s", v)
+	}
+	for _, layer := range []string{"Top layer", "Bottom layer"} {
+		if strings.Contains(lineWith(t, v, layer), sessionMark) {
+			t.Errorf("a layer should leave the mark to its header: %q", lineWith(t, v, layer))
+		}
+	}
+	// s on the header, or on either layer, opens the newest session.
+	for _, keys := range [][]string{{}, {"down"}, {"down", "down"}} {
+		*scripts = nil
+		mm := m
+		for _, k := range keys {
+			mm, _ = send(mm, key(k))
+		}
+		_, cmd := send(mm, key("s"))
+		cmd()
+		if len(*scripts) != 1 || !strings.Contains((*scripts)[0], "claude --resume "+savedID) {
+			t.Fatalf("s after %v should open the stack's newest session: %v", keys, *scripts)
+		}
+	}
+	// n on a layer starts a fresh session for the whole stack.
+	m, _ = send(m, key("down"), key("down"), key("n"))
+	if !strings.Contains(m.View(), "new claude session for #5's stack in") || !slices.Equal(m.sessionPRs, []int{5, 6}) {
+		t.Fatalf("n on a layer should be for the stack, bottom first: %v\n%s", m.sessionPRs, m.View())
+	}
+}
+
+func TestSessionsForDoneWorkAreForgotten(t *testing.T) {
+	m := newSessionModel(t)
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	m.started = []config.Session{
+		{ID: "done", Repo: "a/two", Started: old, PRs: []int{9}},
+		{ID: "open", Repo: "a/two", Started: old, PRs: []int{2}},
+		{ID: "young", Repo: "a/two", Started: time.Now(), PRs: []int{9}},
+		{ID: "untracked", Repo: "b/other", Started: old, PRs: []int{9}},
+		{ID: "new work", Repo: "a/two", Started: old},
+	}
+	m, _ = send(m, refreshMsg{tab: tabOpen, prs: m.cur().prs, errs: []github.RepoError{{Repo: "a/one"}}})
+	if len(m.started) != 5 {
+		t.Fatal("a fetch with errors cannot tell what was closed, so nothing should go")
+	}
+	m, _ = send(m, refreshMsg{tab: tabOpen, prs: m.cur().prs})
+	var ids []string
+	for _, s := range m.started {
+		ids = append(ids, s.ID)
+	}
+	if !slices.Equal(ids, []string{"open", "young", "untracked", "new work"}) {
+		t.Fatalf("only a week-old session whose PRs are all closed should go, kept %v", ids)
 	}
 }
 
 func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	m := newSessionModel(t)
 	scripts := stubGhostty(t, true, "")
-	m, _ = send(m, key("end"), key("n"))
+	m, _ = send(m, key("down"), key("down"), key("n"))
 	m, _ = lookUp(m)
 	m = typeIn(m, "it's NOTO-1")
 	m, cmd := send(m, key("enter"))

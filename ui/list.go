@@ -188,15 +188,20 @@ type model struct {
 
 	// n's prompt: the name typed so far, the repo the new session starts
 	// in, and its checkout, sessionDir, which findCheckout looks up while
-	// the name is typed. sessionFound says the lookup for sessionRepo is
-	// done, and sessionPending that enter came first, so the session starts
-	// as soon as it is.
+	// the name is typed, in sessionPrefer first. sessionFound says the
+	// lookup for sessionRepo is done, and sessionPending that enter came
+	// first, so the session starts as soon as it is. For a fresh session
+	// for a PR or a stack, sessionPRs is their numbers and sessionWork what
+	// the prompt calls them; both are empty for new work.
 	sessionInput   textinput.Model
 	sessionRepo    string
+	sessionPrefer  string
 	sessionDir     string
 	sessionFound   bool
 	sessionPending bool
 	sessionName    string
+	sessionPRs     []int
+	sessionWork    string
 
 	// removing is the session d asks about removing.
 	removing config.Session
@@ -327,8 +332,8 @@ type syncOptions struct {
 	// headings makes repo headings selectable, so n can start a session in
 	// a repo with no PRs.
 	headings bool
-	// sessions is the sessions started with n, by lower-cased repo, listed
-	// first in their repo.
+	// sessions is the sessions started with n for new work, by lower-cased
+	// repo, listed first in their repo.
 	sessions map[string][]*config.Session
 }
 
@@ -338,6 +343,10 @@ func (m model) syncOptions(t tab) syncOptions {
 		opts.sessions = map[string][]*config.Session{}
 		for i := range m.started {
 			s := &m.started[i]
+			if len(s.PRs) > 0 {
+				// It shows on its PR's or stack's row.
+				continue
+			}
 			repo := strings.ToLower(s.Repo)
 			opts.sessions[repo] = append(opts.sessions[repo], s)
 		}
@@ -570,6 +579,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !allFailed {
 			v.prs = msg.prs
 			v.loaded = true
+		}
+		if msg.tab == tabOpen && len(msg.errs) == 0 && m.experimental.ClaudeSessions {
+			m.forgetDone(msg.prs)
 		}
 		v.err = nil
 		if len(msg.errs) > 0 {
@@ -841,7 +853,7 @@ func (m model) View() string {
 	}
 	switch m.mode {
 	case modeNewSession:
-		status = itemStyle.Render("new claude session in " + m.sessionWhere() + ": " + m.sessionInput.View())
+		status = itemStyle.Render(m.sessionPrompt() + m.sessionInput.View())
 	case modeConfirmRemove:
 		status = itemStyle.Render(m.removeQuestion())
 	}
@@ -866,7 +878,7 @@ func (m model) View() string {
 	switch m.mode {
 	case modeNewSession:
 		keys = []string{"enter", "start", "esc", "cancel"}
-		if len(m.repos) > 1 {
+		if len(m.repos) > 1 && m.sessionWork == "" {
 			keys = []string{"enter", "start", "tab", "next repo", "esc", "cancel"}
 		}
 	case modeConfirmRemove:
@@ -938,9 +950,12 @@ func (m model) renderRows() string {
 		case row.empty:
 			lines[i] = emptyStyle.Render(m.emptyText(false))
 		case row.stack != nil:
-			lines[i] = renderStackHeader(row.stack, selected, layout)
+			// A stack has one session, so its mark is on the header.
+			lines[i] = renderStackHeader(row.stack, selected, layout, m.sessionTag(row.stack[0]))
 		case row.session != nil:
 			lines[i] = renderSessionRow(m.sessionTitle(*row.session), m.startedTag(*row.session), selected, m.width-4-1)
+		case v.ordered[row.prIndex].Stack != nil:
+			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, sessionTag{})
 		default:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, tags[row.prIndex])
 		}

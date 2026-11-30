@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -10,12 +11,16 @@ func TestSessionsRoundTrip(t *testing.T) {
 	if got, err := LoadSessions(); err != nil || got != nil {
 		t.Fatalf("no file should mean no sessions: %v %v", got, err)
 	}
-	want := []Session{{ID: "a", Repo: "o/r", Name: "Fix it", Dir: "/w", Started: time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)}}
+	started := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	want := []Session{
+		{ID: "a", Repo: "o/r", Name: "Fix it", Dir: "/w", Started: started},
+		{ID: "b", Repo: "o/r", Dir: "/w", Started: started, PRs: []int{5, 6}},
+	}
 	if err := SaveSessions(want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadSessions()
-	if err != nil || len(got) != 1 || got[0] != want[0] {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
 	if err := SaveSessions(nil); err != nil {

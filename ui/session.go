@@ -69,8 +69,9 @@ func (m model) startedIDs() []string {
 }
 
 // applySessions takes in what fetchSessions found. A session started with n
-// that Claude Code has since linked to a PR is dropped from the list: its PR
-// row carries its mark from now on.
+// for new work that Claude Code has since linked to a PR is dropped from the
+// list: its PR row carries its mark from now on. One started for open work
+// stays, as Claude Code does not link it to that work.
 func (m *model) applySessions(msg sessionsMsg) {
 	m.links, m.running, m.sessionInfo = msg.links, msg.running, msg.info
 	linked := map[string]bool{}
@@ -81,7 +82,7 @@ func (m *model) applySessions(msg sessionsMsg) {
 	}
 	kept := m.started[:0:0]
 	for _, s := range m.started {
-		if !linked[s.ID] {
+		if len(s.PRs) > 0 || !linked[s.ID] {
 			kept = append(kept, s)
 		}
 	}
@@ -90,6 +91,30 @@ func (m *model) applySessions(msg sessionsMsg) {
 		m.saveSessions()
 	}
 	m.syncList()
+}
+
+// forgetDone forgets each session started with n for open work once it is
+// older than the history tab reaches back and none of its PRs is open any
+// more, so sessions.json does not keep every PR's for ever. open is every
+// open PR, from a fetch with no errors; a session in a repo no longer
+// tracked is kept, as there is nothing to tell.
+func (m *model) forgetDone(open []github.PR) {
+	isOpen := map[claude.PRKey]bool{}
+	for _, pr := range open {
+		isOpen[claude.Key(pr.Repo, pr.Number)] = true
+	}
+	kept := m.started[:0:0]
+	for _, s := range m.started {
+		tracked := slices.ContainsFunc(m.repos, func(r string) bool { return strings.EqualFold(r, s.Repo) })
+		stillOpen := slices.ContainsFunc(s.PRs, func(n int) bool { return isOpen[claude.Key(s.Repo, n)] })
+		if len(s.PRs) == 0 || !tracked || stillOpen || time.Since(s.Started) < historyWindow {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) != len(m.started) {
+		m.started = kept
+		m.saveSessions()
+	}
 }
 
 // saveSessions writes the sessions started with n, except in demo mode,
@@ -116,7 +141,7 @@ func (m model) sessionFor(pr github.PR) (prSession, bool) {
 	if !m.experimental.ClaudeSessions {
 		return prSession{}, false
 	}
-	sessions := m.links[claude.Key(pr.Repo, pr.Number)]
+	sessions := m.sessionsFor(pr)
 	if len(sessions) == 0 {
 		return prSession{}, false
 	}
@@ -126,6 +151,58 @@ func (m model) sessionFor(pr github.PR) (prSession, bool) {
 		}
 	}
 	return prSession{Session: sessions[0]}, true
+}
+
+// sessionsFor is every session of pr, the most recently updated first: the
+// ones Claude Code linked to it and the ones started with n for it. A layer
+// of a stack has the stack's sessions, those of every layer, since a stack
+// is worked on in one session.
+func (m model) sessionsFor(pr github.PR) []claude.Session {
+	var sessions []claude.Session
+	seen := map[string]bool{}
+	add := func(s claude.Session) {
+		if !seen[s.ID] {
+			seen[s.ID] = true
+			sessions = append(sessions, s)
+		}
+	}
+	for _, p := range m.stackOf(pr) {
+		for _, s := range m.links[claude.Key(p.Repo, p.Number)] {
+			add(s)
+		}
+		for _, s := range m.started {
+			if strings.EqualFold(s.Repo, p.Repo) && slices.Contains(s.PRs, p.Number) {
+				add(m.startedSession(s))
+			}
+		}
+	}
+	slices.SortStableFunc(sessions, func(a, b claude.Session) int { return b.Updated.Compare(a.Updated) })
+	return sessions
+}
+
+// stackOf is pr and, when it is a layer of a stack, the stack's other
+// layers in the tab on screen, bottom first.
+func (m model) stackOf(pr github.PR) []github.PR {
+	layers := []github.PR{pr}
+	if pr.Stack == nil {
+		return layers
+	}
+	for _, p := range m.cur().prs {
+		if p.Stack != nil && p.Repo == pr.Repo && p.Stack.Number == pr.Stack.Number && p.Number != pr.Number {
+			layers = append(layers, p)
+		}
+	}
+	slices.SortFunc(layers, func(a, b github.PR) int { return a.Stack.Position - b.Stack.Position })
+	return layers
+}
+
+// startedSession is what is known of a session started with n: what its
+// transcript says, or until it has one, what prs saved.
+func (m model) startedSession(s config.Session) claude.Session {
+	if info, ok := m.sessionInfo[s.ID]; ok {
+		return info
+	}
+	return claude.Session{ID: s.ID, Dir: s.Dir, Updated: s.Started, Title: s.Name, Named: s.Name != ""}
 }
 
 // sessionTag is what a PR's row shows about its Claude session, after the
@@ -217,17 +294,34 @@ func (m model) openSession() (tea.Model, tea.Cmd) {
 		}
 		return m.open(s, fmt.Sprintf("%q", m.sessionTitle(*row.session)))
 	}
-	pr, ok := m.selectedPR()
+	pr, ok := m.selectedWork()
 	if !ok {
-		m.notice = "claude sessions open from a pr's or a session's row"
+		m.notice = "claude sessions open from a pr's, a stack's or a session's row"
 		return m, nil
 	}
 	s, ok := m.sessionFor(pr)
 	if !ok {
-		m.notice = fmt.Sprintf("no claude session for #%d", pr.Number)
+		m.notice = fmt.Sprintf("no claude session for %s", m.workName(pr))
 		return m, nil
 	}
-	return m.open(s, fmt.Sprintf("#%d's claude session", pr.Number))
+	return m.open(s, m.workName(pr)+"'s claude session")
+}
+
+// selectedWork is the PR under the cursor, or on a stack's header its
+// bottom layer, which stands for the stack.
+func (m model) selectedWork() (github.PR, bool) {
+	if row, ok := m.selectedRow(); ok && row.stack != nil {
+		return row.stack[0], true
+	}
+	return m.selectedPR()
+}
+
+// workName is what notices call pr's work: the PR, or its stack.
+func (m model) workName(pr github.PR) string {
+	if pr.Stack != nil {
+		return fmt.Sprintf("#%d's stack", m.stackOf(pr)[0].Number)
+	}
+	return fmt.Sprintf("#%d", pr.Number)
 }
 
 // open opens session s, which notices call what. In Ghostty it goes to the
@@ -309,16 +403,20 @@ type checkoutMsg struct {
 var checkoutOf = github.Checkout
 
 // findCheckout looks for a local checkout of repo, for a new session: first
-// the directory prs was started in, then the directories Claude
+// prefer, the folder of the session a fresh one replaces, unless it is "",
+// then the directory prs was started in, then the directories Claude
 // sessions ran in, the most recently used first, and last a directory named
 // after the repo beside each of those, since repos tend to be cloned side
 // by side. Each is asked for its git origin, which is quick and needs no
 // network.
-func findCheckout(repo string, ix *claude.Index) tea.Cmd {
+func findCheckout(repo, prefer string, ix *claude.Index) tea.Cmd {
 	return func() tea.Msg {
 		dirs := ix.Dirs()
 		if wd, err := os.Getwd(); err == nil {
 			dirs = append([]string{wd}, dirs...)
+		}
+		if prefer != "" {
+			dirs = append([]string{prefer}, dirs...)
 		}
 		_, repoName, _ := strings.Cut(repo, "/")
 		var siblings []string
@@ -345,37 +443,54 @@ func findCheckout(repo string, ix *claude.Index) tea.Cmd {
 	}
 }
 
-// promptNewSession is what n does: it asks for a name for a new session,
-// in the repo the cursor is in, and starts looking up that repo's checkout
-// while the name is typed.
+// promptNewSession is what n does: it asks for a name for a new session and
+// starts looking up its checkout while the name is typed. On a repo heading
+// or a session's row the session is for new work in that repo. On a PR or a
+// stack it is a fresh session for that work, to replace one grown stale: it
+// starts in the folder of the work's current session if that is still a
+// checkout of the repo.
 func (m model) promptNewSession() (tea.Model, tea.Cmd) {
 	if len(m.repos) == 0 {
 		m.notice = "track a repo first"
 		return m, nil
 	}
-	repo := m.repos[0]
+	repo, prefer := m.repos[0], ""
+	m.sessionPRs, m.sessionWork = nil, ""
 	if row, ok := m.selectedRow(); ok {
 		switch {
 		case row.heading != "":
 			repo = row.repo
 		case row.session != nil:
 			repo = row.session.Repo
-		case row.stack != nil:
-			repo = row.stack[0].Repo
 		default:
-			repo = m.cur().ordered[row.prIndex].Repo
+			pr, _ := m.selectedWork()
+			repo, m.sessionWork = pr.Repo, m.workName(pr)
+			for _, p := range m.stackOf(pr) {
+				m.sessionPRs = append(m.sessionPRs, p.Number)
+			}
+			if s, ok := m.sessionFor(pr); ok {
+				prefer = s.Dir
+			}
 		}
 	}
 	m.mode = modeNewSession
 	m.sessionInput.SetValue("")
-	return m, tea.Batch(m.sessionInput.Focus(), m.lookUpCheckout(repo))
+	return m, tea.Batch(m.sessionInput.Focus(), m.lookUpCheckout(repo, prefer))
 }
 
 // lookUpCheckout points the new session at repo and starts looking for its
-// checkout.
-func (m *model) lookUpCheckout(repo string) tea.Cmd {
-	m.sessionRepo, m.sessionDir, m.sessionFound, m.sessionPending = repo, "", false, false
-	return findCheckout(repo, m.sessionIndex)
+// checkout, in prefer first unless it is "".
+func (m *model) lookUpCheckout(repo, prefer string) tea.Cmd {
+	m.sessionRepo, m.sessionPrefer, m.sessionDir, m.sessionFound, m.sessionPending = repo, prefer, "", false, false
+	return findCheckout(repo, prefer, m.sessionIndex)
+}
+
+// sessionPrompt is n's prompt, before the name typed so far.
+func (m model) sessionPrompt() string {
+	if m.sessionWork != "" {
+		return "new claude session for " + m.sessionWork + " in " + m.sessionWhere() + ": "
+	}
+	return "new claude session in " + m.sessionWhere() + ": "
 }
 
 // sessionWhere is where n's prompt says the session will start: the
@@ -401,8 +516,9 @@ func tildePath(path string) string {
 	return path
 }
 
-// updateNewSession handles keys while n's prompt is open: tab moves the
-// session to the next tracked repo, enter starts it, esc gives up.
+// updateNewSession handles keys while n's prompt is open: tab moves a
+// session for new work to the next tracked repo, enter starts it, esc gives
+// up.
 func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
@@ -412,14 +528,22 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sessionInput.Blur()
 		return m, nil
 	case "tab":
+		if m.sessionWork != "" {
+			// A session for a PR or a stack starts in its repo.
+			return m, nil
+		}
 		i := slices.Index(m.repos, m.sessionRepo)
-		return m, m.lookUpCheckout(m.repos[(i+1)%len(m.repos)])
+		return m, m.lookUpCheckout(m.repos[(i+1)%len(m.repos)], "")
 	case "enter":
 		m.mode = modeList
 		m.sessionInput.Blur()
 		m.sessionName = strings.TrimSpace(m.sessionInput.Value())
 		if github.DemoMode {
-			m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessionRepo)
+			if m.sessionWork != "" {
+				m.notice = "demo mode: n would start a fresh claude session for " + m.sessionWork
+			} else {
+				m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessionRepo)
+			}
 			return m, nil
 		}
 		if !m.sessionFound {
@@ -436,7 +560,8 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // startSession starts the session n's prompt set up, in its checkout and
 // named unless the name was left empty: in a Ghostty tab of its own, or else
 // in this terminal. It gives the session an ID of its own choosing and
-// remembers it, so the list can show it until it has a PR.
+// remembers it, with the PRs it is for, so the list can show it: on its own
+// row until it has a PR, or on its PR's or stack's.
 func (m model) startSession() (tea.Model, tea.Cmd) {
 	dir, name := m.sessionDir, m.sessionName
 	if dir == "" {
@@ -448,7 +573,7 @@ func (m model) startSession() (tea.Model, tea.Cmd) {
 		m.actionErr = fmt.Errorf("could not make a session id: %w", err)
 		return m, nil
 	}
-	m.started = append(m.started, config.Session{ID: id, Repo: m.sessionRepo, Name: name, Dir: dir, Started: time.Now()})
+	m.started = append(m.started, config.Session{ID: id, Repo: m.sessionRepo, Name: name, Dir: dir, Started: time.Now(), PRs: m.sessionPRs})
 	m.saveSessions()
 	m.syncList()
 
