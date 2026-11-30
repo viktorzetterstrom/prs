@@ -145,16 +145,31 @@ var (
 // Code itself shows.
 const sessionMark = "✻"
 
-// sessionTag is sessionMark in orange while the PR's session runs and
-// Claude is busy, in white while it runs and waits for input, and dim for a
-// session that is not running but can be resumed.
+// sessionFrames is the mark while Claude is busy: Claude Code's own
+// spinner, which swells from · to ✽ and back. It starts on sessionMark, so
+// the mark only starts to move. Every frame is one cell wide, so the column
+// stays put.
+var sessionFrames = []string{"✻", "✽", "✻", "✶", "✳", "✢", "·", "✢", "✳", "✶"}
+
+// frameInterval is how long each frame shows, as in Claude Code.
+const frameInterval = 120 * time.Millisecond
+
+// busyTag is the mark of a session Claude is busy in, on the frame the
+// animation is at.
+func (m model) busyTag() sessionTag {
+	return sessionTag{sessionFrames[m.frame%len(sessionFrames)], sessionWorkingStyle}
+}
+
+// sessionTag is sessionMark in orange and animated while the PR's session
+// runs and Claude is busy, in white while it runs and waits for input, and
+// dim for a session that is not running but can be resumed.
 func (m model) sessionTag(pr github.PR) sessionTag {
 	s, ok := m.sessionFor(pr)
 	switch {
 	case !ok:
 		return sessionTag{}
 	case s.running && s.live.Busy:
-		return sessionTag{sessionMark, sessionWorkingStyle}
+		return m.busyTag()
 	case s.running:
 		return sessionTag{sessionMark, sessionWaitingStyle}
 	}
@@ -539,7 +554,7 @@ func (m model) startedTag(s config.Session) sessionTag {
 	l, running := m.running[s.ID]
 	switch {
 	case running && l.Busy:
-		return sessionTag{sessionMark, sessionWorkingStyle}
+		return m.busyTag()
 	case running:
 		return sessionTag{sessionMark, sessionWaitingStyle}
 	}
@@ -598,6 +613,93 @@ func newTabScript(dir, command string) string {
 	end if
 	activate
 end tell`
+}
+
+// shownLive reports whether the list on screen shows a running session, and
+// whether Claude is busy in any it shows.
+func (m model) shownLive() (running, busy bool) {
+	if !m.experimental.ClaudeSessions || m.mode == modeConfig || m.mode == modeAddRepo {
+		return false, false
+	}
+	v := m.cur()
+	for _, pr := range v.ordered {
+		if s, ok := m.sessionFor(pr); ok && s.running {
+			running, busy = true, busy || s.live.Busy
+		}
+	}
+	for _, row := range v.rows {
+		if l, ok := m.running[sessionRowID(row)]; ok {
+			running, busy = true, busy || l.Busy
+		}
+	}
+	return running, busy
+}
+
+// sessionRowID is the ID of the session a row of one started with n is
+// for, and "" on any other row.
+func sessionRowID(row listRow) string {
+	if row.session == nil {
+		return ""
+	}
+	return row.session.ID
+}
+
+// frameMsg moves the busy marks on a frame.
+type frameMsg struct{}
+
+func nextFrame() tea.Cmd {
+	return tea.Tick(frameInterval, func(time.Time) tea.Msg { return frameMsg{} })
+}
+
+// animate starts the busy marks moving if the list shows one and they are
+// not moving already. The frames stop by themselves once none is shown.
+func (m *model) animate() tea.Cmd {
+	if _, busy := m.shownLive(); m.animating || !busy {
+		return nil
+	}
+	m.animating = true
+	return nextFrame()
+}
+
+// nextFrameOrStop moves the busy marks on a frame, or stops them, back on
+// sessionMark, when the list shows no busy session any more.
+func (m *model) nextFrameOrStop() tea.Cmd {
+	if _, busy := m.shownLive(); !busy {
+		m.animating, m.frame = false, 0
+		return nil
+	}
+	m.frame = (m.frame + 1) % len(sessionFrames)
+	return nextFrame()
+}
+
+// livePoll is how often prs asks which sessions run, while the list shows a
+// running session, so a busy mark stops soon after Claude does. The full
+// refresh asks too, but only every refreshInterval.
+const livePoll = 5 * time.Second
+
+// runningMsg carries which sessions are running, polled between refreshes.
+type runningMsg struct {
+	running map[string]claude.Live
+}
+
+// fetchRunning asks which sessions are running. Like fetchSessions, it
+// takes a failure for none.
+func fetchRunning() tea.Cmd {
+	return func() tea.Msg {
+		if github.DemoMode {
+			return runningMsg{running: demoSessions().running}
+		}
+		running, _ := runningSessions()
+		return runningMsg{running: running}
+	}
+}
+
+// pollLive reports whether it is time to ask which sessions run: the list
+// shows a running session, the last answer is livePoll old, and no question
+// is in flight.
+func (m model) pollLive() bool {
+	running, _ := m.shownLive()
+	return running && !m.polling && time.Since(m.runningAt) >= livePoll
 }
 
 // afterOpening refreshes the sessions a moment after one was opened: Claude

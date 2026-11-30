@@ -169,6 +169,14 @@ type model struct {
 	sessionIndex *claude.Index
 	links        map[claude.PRKey][]claude.Session
 	running      map[string]claude.Live
+	// runningAt is when running was last asked for, and polling says a
+	// question is in flight between refreshes (see pollLive).
+	runningAt time.Time
+	polling   bool
+	// frame is where the busy marks' animation is, and animating says its
+	// frames are ticking.
+	frame     int
+	animating bool
 	// started is the sessions started with n that have no PR yet, kept in
 	// sessions.json; sessionInfo is what their transcripts say, by ID.
 	started     []config.Session
@@ -541,6 +549,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeList && v.loaded && !v.loading && time.Since(v.lastUpdated) >= refreshInterval {
 			cmds = append(cmds, m.startFetch())
 		}
+		if m.pollLive() {
+			m.polling = true
+			cmds = append(cmds, fetchRunning())
+		}
+		// A tab switch or leaving the config screen can bring a busy session
+		// into view.
+		cmds = append(cmds, m.animate())
 		return m, tea.Batch(cmds...)
 
 	case refreshMsg:
@@ -565,11 +580,24 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.err = errors.Join(errs...)
 		}
 		m.syncList()
-		return m, nil
+		// The PRs can land after their sessions, and bring a busy one along.
+		cmd := m.animate()
+		return m, cmd
 
 	case sessionsMsg:
 		m.applySessions(msg)
-		return m, nil
+		m.runningAt = time.Now()
+		cmd := m.animate()
+		return m, cmd
+
+	case runningMsg:
+		m.running, m.runningAt, m.polling = msg.running, time.Now(), false
+		cmd := m.animate()
+		return m, cmd
+
+	case frameMsg:
+		cmd := m.nextFrameOrStop()
+		return m, cmd
 
 	case refreshSessionsMsg:
 		if !m.experimental.ClaudeSessions {

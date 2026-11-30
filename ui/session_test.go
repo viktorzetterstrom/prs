@@ -114,6 +114,113 @@ func TestSessionMarksShowEachSessionsState(t *testing.T) {
 	}
 }
 
+// markOf is the session mark at the end of the line with title.
+func markOf(t *testing.T, m model, title string) string {
+	t.Helper()
+	l := []rune(lineWith(t, m.View(), title))
+	return string(l[len(l)-1])
+}
+
+func TestBusyMarkAnimatesUntilClaudeIsDone(t *testing.T) {
+	m := sessionModel(t)
+	if !m.animating {
+		t.Fatal("a busy session in the list should start the animation")
+	}
+	m, cmd := send(m, frameMsg{})
+	if cmd == nil {
+		t.Fatal("the frames should keep ticking while Claude is busy")
+	}
+	if got := markOf(t, m, "Busy one"); got != sessionFrames[1] {
+		t.Errorf("the busy mark should be on the next frame, %q, not %q", sessionFrames[1], got)
+	}
+	if markOf(t, m, "Idle one") != sessionMark || markOf(t, m, "Saved one") != sessionMark {
+		t.Error("only the busy mark should move")
+	}
+	if got, want := strings.Replace(ansi.Strip(m.View()), sessionFrames[1], sessionMark, 1), ansi.Strip(sessionModel(t).View()); got != want {
+		t.Errorf("a frame should change the mark and nothing else:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Claude finishes: the next frame stops the animation, back on the mark.
+	m, _ = send(m, runningMsg{running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010"}}})
+	m, cmd = send(m, frameMsg{})
+	if cmd != nil || m.animating {
+		t.Error("the frames should stop once no session is busy")
+	}
+	if got := markOf(t, m, "Busy one"); got != sessionMark {
+		t.Errorf("a session waiting for input should show %q, not %q", sessionMark, got)
+	}
+
+	// And it starts again when Claude does.
+	m, cmd = send(m, runningMsg{running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010", Busy: true}}})
+	if cmd == nil || !m.animating {
+		t.Error("a session turning busy should start the animation again")
+	}
+}
+
+func TestBusyMarkAnimatesWhenItsPRLandsAfterItsSession(t *testing.T) {
+	m := newTestModel(t, []string{"a/one"}, "")
+	m.experimental.ClaudeSessions = true
+	m, _ = send(m, sessionsMsg{
+		links:   map[claude.PRKey][]claude.Session{claude.Key("a/one", 1): {{ID: busyID}}},
+		running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010", Busy: true}},
+	})
+	if m.animating {
+		t.Fatal("nothing busy is shown before the PR is")
+	}
+	m, cmd := send(m, refreshMsg{prs: []github.PR{{Number: 1, Title: "Busy one", Repo: "a/one", State: "OPEN"}}})
+	if cmd == nil || !m.animating {
+		t.Error("the PR's arrival should start its busy mark moving")
+	}
+}
+
+func TestBusyMarkOfAStartedSessionAnimates(t *testing.T) {
+	m, s := withStarted(t)
+	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030", Busy: true}}})
+	m, _ = send(m, frameMsg{})
+	if v := ansi.Strip(m.View()); !strings.Contains(v, sessionFrames[1]+" new session") {
+		t.Errorf("a busy started session's mark should move too:\n%s", v)
+	}
+}
+
+func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
+	m := sessionModel(t)
+	if m.pollLive() {
+		t.Error("sessions were just read; no need to ask again yet")
+	}
+	m.runningAt = time.Now().Add(-livePoll)
+	if !m.pollLive() {
+		t.Fatal("with a running session in the list, prs should ask again after livePoll")
+	}
+	m, _ = send(m, tickMsg(time.Now()))
+	if !m.polling || m.pollLive() {
+		t.Error("a question in flight should not be asked again")
+	}
+
+	stubStopping(t, map[string]claude.Live{})
+	msg, ok := fetchRunning()().(runningMsg)
+	if !ok {
+		t.Fatalf("fetchRunning should answer with a runningMsg, got %T", msg)
+	}
+	m, _ = send(m, msg)
+	if m.polling || markOf(t, m, "Busy one") != sessionMark {
+		t.Error("the answer should land and stop the busy mark")
+	}
+	if !m.cur().loaded || m.sessionTag(m.cur().ordered[0]).style.GetForeground() != sessionSavedStyle.GetForeground() {
+		t.Error("a session no longer running should be dim")
+	}
+	m.runningAt = time.Now().Add(-livePoll)
+	if m.pollLive() {
+		t.Error("with nothing running in the list, the full refresh is enough")
+	}
+
+	m.runningAt = time.Now().Add(-livePoll)
+	m, _ = send(m, runningMsg{running: map[string]claude.Live{idleID: {PID: 20, TTY: "/dev/ttys020"}}}, key("c"))
+	m.runningAt = time.Now().Add(-livePoll)
+	if m.pollLive() {
+		t.Error("the config screen shows no sessions, so it needs no polling")
+	}
+}
+
 func TestSWithoutASessionSaysSo(t *testing.T) {
 	m := sessionModel(t)
 	scripts := stubGhostty(t, true, "")
