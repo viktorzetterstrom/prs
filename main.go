@@ -25,6 +25,7 @@ Usage:
   prs repos rm OWNER/REPO…   stop tracking repos
   prs skill                  print a Claude Code skill that teaches an agent to use prs
   prs skill install          install that skill as ~/.claude/skills/prs/SKILL.md
+  prs statusline install     have Claude Code report its usage limits to prs, as its status line
 
 Flags:
 `
@@ -90,6 +91,8 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 			return runRepos(cmd[1:], stdout, stderr)
 		case "skill":
 			return runSkill(cmd[1:], stdout)
+		case "statusline":
+			return runStatusline(cmd[1:], stdout)
 		default:
 			return usageError(fmt.Sprintf("unknown command %q", cmd[0]))
 		}
