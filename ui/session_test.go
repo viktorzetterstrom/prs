@@ -544,6 +544,19 @@ func TestStartedSessionRowTakesClaudesTitle(t *testing.T) {
 	}
 }
 
+func TestStartedSessionRowFollowsARename(t *testing.T) {
+	m, s := withStarted(t)
+	m.started[0].Name = "Custom emojis in courses"
+	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "Emoji support for course text"}}})
+	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" Custom emojis in courses") {
+		t.Fatalf("the name given at n should beat a title Claude wrote:\n%s", ansi.Strip(m.View()))
+	}
+	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "custom emoji support", Named: true}}})
+	if v := ansi.Strip(m.View()); !strings.Contains(v, sessionMark+" custom emoji support") || strings.Contains(v, "Custom emojis in courses") {
+		t.Fatalf("a /rename in Claude should rename the row:\n%s", v)
+	}
+}
+
 func TestStartedSessionRowGoesOnceItHasAPR(t *testing.T) {
 	m, s := withStarted(t)
 	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {{ID: s.ID}}}})

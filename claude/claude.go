@@ -64,6 +64,9 @@ type Session struct {
 	// /rename, or else the title Claude Code wrote for it. It is "" until
 	// there is either.
 	Title string
+	// Named says Title is a name the session was given, with --name or
+	// /rename, rather than the title Claude Code wrote for it.
+	Named bool
 }
 
 // Index reads PR links from the session transcripts. Transcripts only
@@ -91,7 +94,7 @@ func (t *transcript) session() Session {
 	if title == "" {
 		title = t.aiTitle
 	}
-	return Session{ID: t.sessionID, Dir: t.dir, Updated: t.updated, Title: title}
+	return Session{ID: t.sessionID, Dir: t.dir, Updated: t.updated, Title: title, Named: t.customTitle != ""}
 }
 
 // NewIndex returns an empty Index; its first Links call reads every

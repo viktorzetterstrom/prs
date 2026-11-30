@@ -537,14 +537,19 @@ func newSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// sessionTitle is what a session started with n is called in the list: the
-// name it was given, or else the title Claude Code wrote for it.
+// sessionTitle is what a session started with n is called in the list: its
+// name as Claude Code has it, which follows a /rename, or until the
+// transcript says, the name it was given at n, or else the title Claude Code
+// wrote for it.
 func (m model) sessionTitle(s config.Session) string {
+	info := m.sessionInfo[s.ID]
 	switch {
+	case info.Named:
+		return info.Title
 	case s.Name != "":
 		return s.Name
-	case m.sessionInfo[s.ID].Title != "":
-		return m.sessionInfo[s.ID].Title
+	case info.Title != "":
+		return info.Title
 	}
 	return "new session"
 }

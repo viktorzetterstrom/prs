@@ -120,6 +120,9 @@ func TestFindGivesASessionsTitle(t *testing.T) {
 	if got["named"].Title != "Chosen" || got["generated"].Title != "Latest" || got["named"].Dir != "/work/platform" {
 		t.Fatalf("titles: a given name wins, else the latest generated one: %+v", got)
 	}
+	if !got["named"].Named || got["generated"].Named {
+		t.Errorf("only a given name should count as named: %+v", got)
+	}
 }
 
 func TestDirsAreNewestFirst(t *testing.T) {
