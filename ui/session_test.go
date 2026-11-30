@@ -115,6 +115,17 @@ func TestSessionMarksShowEachSessionsState(t *testing.T) {
 	}
 }
 
+// hasSessionRow reports whether view lists a row with title that ends in
+// mark, as a session's row does.
+func hasSessionRow(view, title, mark string) bool {
+	for _, l := range strings.Split(ansi.Strip(view), "\n") {
+		if strings.Contains(l, title) && strings.HasSuffix(strings.TrimRight(l, " "), mark) {
+			return true
+		}
+	}
+	return false
+}
+
 // markOf is the session mark at the end of the line with title.
 func markOf(t *testing.T, m model, title string) string {
 	t.Helper()
@@ -199,7 +210,7 @@ func TestBusyMarkOfAStartedSessionAnimates(t *testing.T) {
 	m, s := withStarted(t)
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030", Busy: true}}})
 	m, _ = send(m, frameMsg{})
-	if v := ansi.Strip(m.View()); !strings.Contains(v, sessionFrames[1]+" new session") {
+	if v := ansi.Strip(m.View()); !hasSessionRow(v, "new session", sessionFrames[1]) {
 		t.Errorf("a busy started session's mark should move too:\n%s", v)
 	}
 }
@@ -440,7 +451,7 @@ func TestNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 		t.Fatalf("and be saved as #2's: %+v", saved)
 	}
 	v := ansi.Strip(m.View())
-	if strings.Contains(v, sessionMark+" new session") || !strings.HasSuffix(lineWith(t, v, "[#2]"), sessionMark) {
+	if strings.Contains(v, "new session") || !strings.HasSuffix(lineWith(t, v, "[#2]"), sessionMark) {
 		t.Fatalf("it should have no row of its own, and give #2 its mark:\n%s", v)
 	}
 	if s, ok := m.sessionFor(m.cur().ordered[1]); !ok || s.ID != m.started[0].ID {
@@ -580,8 +591,8 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	}
 	// It is listed first in its repo, above the PRs.
 	v := ansi.Strip(m.View())
-	two, row, pr := strings.Index(v, "two\n"), strings.Index(v, sessionMark+" it's NOTO-1"), strings.Index(v, "[#2]")
-	if two < 0 || !(two < row && row < pr) {
+	two, row, pr := strings.Index(v, "two\n"), strings.Index(v, "it's NOTO-1"), strings.Index(v, "[#2]")
+	if two < 0 || !(two < row && row < pr) || !hasSessionRow(v, "it's NOTO-1", sessionMark) {
 		t.Fatalf("the session should be listed under two, above #2:\n%s", v)
 	}
 }
@@ -674,11 +685,11 @@ func withStarted(t *testing.T) (model, config.Session) {
 
 func TestStartedSessionRowTakesClaudesTitle(t *testing.T) {
 	m, s := withStarted(t)
-	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" new session") {
+	if !hasSessionRow(m.View(), "new session", sessionMark) {
 		t.Fatalf("an unnamed session without a transcript is a new session:\n%s", ansi.Strip(m.View()))
 	}
 	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "Fix the flaky export test"}}})
-	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" Fix the flaky export test") {
+	if !hasSessionRow(m.View(), "Fix the flaky export test", sessionMark) {
 		t.Fatalf("the row should take the title Claude wrote:\n%s", ansi.Strip(m.View()))
 	}
 	// Its mark follows the session's state like a PR's.
@@ -688,15 +699,39 @@ func TestStartedSessionRowTakesClaudesTitle(t *testing.T) {
 	}
 }
 
+func TestStartedSessionMarkLinesUpWithThePRs(t *testing.T) {
+	m, s := withStarted(t)
+	m.started[0].Name = "A session title longer than any of the PR titles"
+	m, _ = send(m, refreshMsg{prs: []github.PR{
+		{Number: 1, Title: "In one", Repo: "a/one", State: "OPEN"},
+		{Number: 2, Title: "In two", Repo: "a/two", State: "OPEN", ReviewDecision: "APPROVED"},
+	}}, sessionsMsg{
+		links:   map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {{ID: savedID, Updated: time.Now()}}},
+		running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030"}},
+	})
+	v := ansi.Strip(m.View())
+	col := func(text string) int {
+		l := lineWith(t, v, text)
+		return ansi.StringWidth(l[:strings.LastIndex(l, sessionMark)])
+	}
+	if col("A session title") != col("[#2]") {
+		t.Errorf("a session's mark should sit in the PRs' column:\n%s", v)
+	}
+	titleEnd := strings.Index(lineWith(t, v, "A session title"), "titles") + len("titles")
+	if strings.Index(lineWith(t, v, "[#2]"), "approved") < titleEnd+labelGap {
+		t.Errorf("the label column should make room for the long session title:\n%s", v)
+	}
+}
+
 func TestStartedSessionRowFollowsARename(t *testing.T) {
 	m, s := withStarted(t)
 	m.started[0].Name = "Custom emojis in courses"
 	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "Emoji support for course text"}}})
-	if !strings.Contains(ansi.Strip(m.View()), sessionMark+" Custom emojis in courses") {
+	if !hasSessionRow(m.View(), "Custom emojis in courses", sessionMark) {
 		t.Fatalf("the name given at n should beat a title Claude wrote:\n%s", ansi.Strip(m.View()))
 	}
 	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "custom emoji support", Named: true}}})
-	if v := ansi.Strip(m.View()); !strings.Contains(v, sessionMark+" custom emoji support") || strings.Contains(v, "Custom emojis in courses") {
+	if v := ansi.Strip(m.View()); !hasSessionRow(v, "custom emoji support", sessionMark) || strings.Contains(v, "Custom emojis in courses") {
 		t.Fatalf("a /rename in Claude should rename the row:\n%s", v)
 	}
 }
@@ -810,7 +845,7 @@ func TestDRemovesAStartedSessionAfterAsking(t *testing.T) {
 	}
 	m, cmd := send(m, key("y"))
 	m, _ = send(m, cmd())
-	if len(m.started) != 0 || strings.Contains(ansi.Strip(m.View()), sessionMark+" new session") {
+	if len(m.started) != 0 || hasSessionRow(m.View(), "new session", sessionMark) {
 		t.Fatalf("y should take the session off the list:\n%s", ansi.Strip(m.View()))
 	}
 	if saved, _ := config.LoadSessions(); len(saved) != 0 {

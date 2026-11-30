@@ -923,8 +923,8 @@ func (m model) renderLoading() string {
 
 // renderRows draws the grouped list, scrolled so the selected row is visible.
 func (m model) renderRows() string {
-	// The layout spans every PR, not just the visible window, so the label
-	// column does not shift while scrolling.
+	// The layout spans every PR and session row, not just the visible
+	// window, so the label column does not shift while scrolling.
 	v := m.cur()
 	tags := make([]sessionTag, len(v.ordered))
 	widestTag := 0
@@ -932,7 +932,14 @@ func (m model) renderRows() string {
 		tags[i] = m.sessionTag(pr)
 		widestTag = max(widestTag, ansi.StringWidth(tags[i].text))
 	}
-	layout := newRowLayout(v.ordered, m.width, widestTag)
+	var titles []string
+	for _, row := range v.rows {
+		if row.session != nil {
+			titles = append(titles, m.sessionTitle(*row.session))
+			widestTag = max(widestTag, ansi.StringWidth(m.startedTag(*row.session).text))
+		}
+	}
+	layout := newRowLayout(v.ordered, m.width, widestTag, titles...)
 	lines := make([]string, len(v.rows))
 	selectedLine := 0
 	if v.cursor < len(v.selectable) {
@@ -953,7 +960,7 @@ func (m model) renderRows() string {
 			// A stack has one session, so its mark is on the header.
 			lines[i] = renderStackHeader(row.stack, selected, layout, m.sessionTag(row.stack[0]))
 		case row.session != nil:
-			lines[i] = renderSessionRow(m.sessionTitle(*row.session), m.startedTag(*row.session), selected, m.width-4-1)
+			lines[i] = renderSessionRow(m.sessionTitle(*row.session), m.startedTag(*row.session), selected, layout)
 		case v.ordered[row.prIndex].Stack != nil:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, sessionTag{})
 		default:

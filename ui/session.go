@@ -739,13 +739,12 @@ func (m model) startedTag(s config.Session) sessionTag {
 	return m.liveTag(l, running)
 }
 
-// renderSessionRow draws a session started with n: its mark and its title,
-// cut to fit in width cells.
-func renderSessionRow(title string, tag sessionTag, selected bool, width int) string {
-	if width > 2 && ansi.StringWidth(title) > width-2 {
-		title = strings.TrimRight(ansi.Truncate(title, width-3, ""), " ") + "…"
-	}
-	return selectable(tag.style.Render(tag.text)+" "+title, selected)
+// renderSessionRow draws a session started with n like a PR's row ends: its
+// title, cut like a PR's to end before the label column, and its mark in the
+// column the PRs have theirs in.
+func renderSessionRow(title string, tag sessionTag, selected bool, layout rowLayout) string {
+	title = fitTitle(title, layout.labelCol-labelGap, layout)
+	return selectable(labelAndTag(title, ansi.StringWidth(title), statusLabel{}, false, tag, layout), selected)
 }
 
 // shellQuote quotes s as one word for the shell the new tab runs.

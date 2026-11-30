@@ -175,15 +175,20 @@ const labelGap = 2
 // the column moves left to leave room for the widest label and titles are
 // truncated to meet it. 1 trailing cell is left as breathing room. A width of
 // zero (unknown) never truncates. Stack headers, and the indent of stack
-// layers, count towards the longest row. tagWidth is the widest session tag,
-// which also needs room after the labels.
-func newRowLayout(prs []github.PR, width, tagWidth int) rowLayout {
+// layers, count towards the longest row, and so do others, the text of
+// other rows that share the columns, such as the titles of sessions started
+// with n. tagWidth is the widest session tag, which also needs room after
+// the labels.
+func newRowLayout(prs []github.PR, width, tagWidth int, others ...string) rowLayout {
 	longest, widestLabel := 0, 0
 	fit := func(rowWidth int, l statusLabel, hasLabel bool) {
 		longest = max(longest, rowWidth)
 		if hasLabel {
 			widestLabel = max(widestLabel, ansi.StringWidth(l.text))
 		}
+	}
+	for _, text := range others {
+		fit(ansi.StringWidth(text), statusLabel{}, false)
 	}
 	for _, e := range groupStacks(prs) {
 		if e.stack == nil {
