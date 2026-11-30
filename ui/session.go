@@ -443,20 +443,33 @@ func findCheckout(repo, prefer string, ix *claude.Index) tea.Cmd {
 	}
 }
 
-// promptNewSession is what n does: it asks for a name for a new session and
-// starts looking up its checkout while the name is typed. On a repo heading
-// or a session's row the session is for new work in that repo. On a PR or a
-// stack it is a fresh session for that work, to replace one grown stale: it
-// starts in the folder of the work's current session if that is still a
-// checkout of the repo.
-func (m model) promptNewSession() (tea.Model, tea.Cmd) {
+// promptNewSession is what n does, and N when fresh is set: it asks for a
+// name for a new session and starts looking up its checkout while the name
+// is typed. n starts new work in the repo the cursor is in. N starts a fresh
+// session for the PR or stack under the cursor, to replace one grown stale,
+// in the folder of its current session if that is still a checkout of the
+// repo.
+func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 	if len(m.repos) == 0 {
 		m.notice = "track a repo first"
 		return m, nil
 	}
 	repo, prefer := m.repos[0], ""
 	m.sessionPRs, m.sessionWork = nil, ""
-	if row, ok := m.selectedRow(); ok {
+	if fresh {
+		pr, ok := m.selectedWork()
+		if !ok {
+			m.notice = "N starts a fresh claude session for a pr or a stack"
+			return m, nil
+		}
+		repo, m.sessionWork = pr.Repo, m.workName(pr)
+		for _, p := range m.stackOf(pr) {
+			m.sessionPRs = append(m.sessionPRs, p.Number)
+		}
+		if s, ok := m.sessionFor(pr); ok {
+			prefer = s.Dir
+		}
+	} else if row, ok := m.selectedRow(); ok {
 		switch {
 		case row.heading != "":
 			repo = row.repo
@@ -464,13 +477,7 @@ func (m model) promptNewSession() (tea.Model, tea.Cmd) {
 			repo = row.session.Repo
 		default:
 			pr, _ := m.selectedWork()
-			repo, m.sessionWork = pr.Repo, m.workName(pr)
-			for _, p := range m.stackOf(pr) {
-				m.sessionPRs = append(m.sessionPRs, p.Number)
-			}
-			if s, ok := m.sessionFor(pr); ok {
-				prefer = s.Dir
-			}
+			repo = pr.Repo
 		}
 	}
 	m.mode = modeNewSession

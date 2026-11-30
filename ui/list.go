@@ -733,10 +733,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 
-		case "n":
+		case "n", "N":
 			m.copied, m.actionErr = false, nil
 			if m.experimental.ClaudeSessions {
-				return m.promptNewSession()
+				return m.promptNewSession(key == "N")
 			}
 			return m, nil
 
@@ -909,6 +909,10 @@ func (m model) View() string {
 	keys := []string{"←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open"}
 	if m.experimental.ClaudeSessions {
 		keys = append(keys, "s", "claude", "n", "new")
+		if _, ok := m.selectedWork(); ok {
+			// The empty pair keeps r and c in a column of their own.
+			keys = append(keys, "N", "fresh", "", "")
+		}
 	}
 	keys = append(keys, "r", "refresh", "c", "config")
 	if row, ok := m.selectedRow(); ok && row.session != nil {

@@ -428,13 +428,37 @@ func TestNAsksForANameInTheReposFolder(t *testing.T) {
 	}
 }
 
-func TestNOnAPRStartsAFreshSessionForIt(t *testing.T) {
+func TestNOnAPRStartsNewWorkInItsRepo(t *testing.T) {
+	m := newSessionModel(t)
+	m, _ = send(m, key("end"))
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "n new") || !strings.Contains(v, "N fresh") {
+		t.Errorf("a PR's row should offer both n and N:\n%s", v)
+	}
+	m, _ = send(m, key("n"))
+	m, _ = lookUp(m)
+	if m.sessionRepo != "a/two" || m.sessionWork != "" || !strings.Contains(m.View(), "new claude session in /work/two:") {
+		t.Fatalf("n on #2 should start new work in a/two:\n%s", m.View())
+	}
+}
+
+func TestShiftNOnAHeadingOnlyExplainsItself(t *testing.T) {
+	m := newSessionModel(t)
+	if strings.Contains(ansi.Strip(m.View()), "N fresh") {
+		t.Errorf("a heading has no PR, so N should not be offered:\n%s", ansi.Strip(m.View()))
+	}
+	m, _ = send(m, key("N"))
+	if m.mode != modeList || !strings.Contains(m.View(), "N starts a fresh claude session for a pr or a stack") {
+		t.Fatalf("N on a heading should only explain itself:\n%s", m.View())
+	}
+}
+
+func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	m := newSessionModel(t)
 	scripts := stubGhostty(t, true, "")
-	m, _ = send(m, key("end"), key("n"))
+	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
 	if m.sessionRepo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
-		t.Fatalf("n on #2 should ask for a session for #2, in a/two:\n%s", m.View())
+		t.Fatalf("N on #2 should ask for a session for #2, in a/two:\n%s", m.View())
 	}
 	if strings.Contains(m.View(), "tab next repo") {
 		t.Errorf("a session for a PR starts in its repo, so tab should not be offered:\n%s", m.View())
@@ -480,7 +504,7 @@ func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 	}
 	stale := claude.Session{ID: savedID, Dir: "/work/two-feature", Updated: time.Now().Add(-72 * time.Hour)}
 	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {stale}}})
-	m, _ = send(m, key("end"), key("n"))
+	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
 	if m.sessionDir != "/work/two-feature" {
 		t.Fatalf("the fresh session should start where the stale one ran, got %q", m.sessionDir)
@@ -527,10 +551,10 @@ func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 			t.Fatalf("s after %v should open the stack's newest session: %v", keys, *scripts)
 		}
 	}
-	// n on a layer starts a fresh session for the whole stack.
-	m, _ = send(m, key("down"), key("down"), key("n"))
+	// N on a layer starts a fresh session for the whole stack.
+	m, _ = send(m, key("down"), key("down"), key("N"))
 	if !strings.Contains(m.View(), "new claude session for #5's stack in") || !slices.Equal(m.sessionPRs, []int{5, 6}) {
-		t.Fatalf("n on a layer should be for the stack, bottom first: %v\n%s", m.sessionPRs, m.View())
+		t.Fatalf("N on a layer should be for the stack, bottom first: %v\n%s", m.sessionPRs, m.View())
 	}
 }
 
