@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -22,6 +23,18 @@ import (
 // writes the whole title itself, from what `claude agents` says about the
 // session, and puts Claude's own back when it is done.
 
+// tabColourState is what the tab colours feature keeps: dirRepos is the
+// repo each session's folder is a checkout of, and titles the title each
+// Ghostty terminal was last given, by tty, once synced. syncing says a sync
+// is in flight, and again that another was asked for meanwhile.
+type tabColourState struct {
+	dirRepos *repoCache
+	titles   map[string]string
+	synced   bool
+	syncing  bool
+	again    bool
+}
+
 // tabColour is one of the colours a repo can have: its name, as the config
 // file keeps it, and its dot.
 type tabColour struct {
@@ -29,9 +42,9 @@ type tabColour struct {
 	dot  string
 }
 
-// tabColours is every colour a repo can have, in the order they are handed
+// palette is every colour a repo can have, in the order they are handed
 // out, the most different first.
-var tabColours = []tabColour{
+var palette = []tabColour{
 	{"blue", "🔵"},
 	{"green", "🟢"},
 	{"purple", "🟣"},
@@ -44,7 +57,7 @@ var tabColours = []tabColour{
 // colourDot is the dot of the colour called name, or "" when there is no
 // such colour.
 func colourDot(name string) string {
-	for _, c := range tabColours {
+	for _, c := range palette {
 		if c.name == name {
 			return c.dot
 		}
@@ -53,8 +66,8 @@ func colourDot(name string) string {
 }
 
 // assignColours gives every repo in repos a colour: the one it has in have,
-// if that is one of tabColours, or else the one the fewest repos have, the
-// earliest in tabColours on a tie. It returns the colours by lower-cased
+// if that is one of palette, or else the one the fewest repos have, the
+// earliest in palette on a tie. It returns the colours by lower-cased
 // repo, for repos only, so a repo no longer tracked gives its colour back.
 func assignColours(repos []string, have map[string]string) map[string]string {
 	colours := map[string]string{}
@@ -79,10 +92,10 @@ func assignColours(repos []string, have map[string]string) map[string]string {
 }
 
 // leastUsed is the colour the fewest repos have, by used, leaving out skip:
-// the earliest in tabColours on a tie.
+// the earliest in palette on a tie.
 func leastUsed(used map[string]int, skip string) string {
 	best := ""
-	for _, c := range tabColours {
+	for _, c := range palette {
 		if c.name != skip && (best == "" || used[c.name] < used[best]) {
 			best = c.name
 		}
@@ -103,7 +116,7 @@ func newColour(repo string, colours map[string]string, pick func(n int) int) str
 	}
 	fewest := used[leastUsed(used, colours[k])]
 	var choices []string
-	for _, c := range tabColours {
+	for _, c := range palette {
 		if c.name != colours[k] && used[c.name] == fewest {
 			choices = append(choices, c.name)
 		}
@@ -224,14 +237,14 @@ func (m model) colouringTabs() bool {
 // it is done.
 func (m *model) syncTabs() tea.Cmd {
 	colouring := m.colouringTabs()
-	if m.env.ghostty == nil || !colouring && len(m.tabTitles) == 0 {
+	if m.env.ghostty == nil || !colouring && len(m.tabColours.titles) == 0 {
 		return nil
 	}
-	if m.tabsSyncing {
-		m.tabsAgain = true
+	if m.tabColours.syncing {
+		m.tabColours.again = true
 		return nil
 	}
-	m.tabsSyncing = true
+	m.tabColours.syncing = true
 	dots := map[string]string{}
 	if colouring {
 		for _, r := range m.repos {
@@ -240,7 +253,7 @@ func (m *model) syncTabs() tea.Cmd {
 			}
 		}
 	}
-	running, applied, first, repos := m.running, m.tabTitles, !m.tabsSynced, m.dirRepos
+	running, applied, first, repos := m.live.running, m.tabColours.titles, !m.tabColours.synced, m.tabColours.dirRepos
 	g, checkout := m.env.ghostty, m.env.checkout
 	return func() tea.Msg {
 		titles := map[string]string{}
@@ -260,17 +273,68 @@ func (m *model) syncTabs() tea.Cmd {
 	}
 }
 
+// updateTabColours handles the feature's messages.
+func (m *model) updateTabColours(msg tea.Msg) (tea.Cmd, bool) {
+	t, ok := msg.(tabsMsg)
+	if !ok {
+		return nil, false
+	}
+	return m.applyTabs(t), true
+}
+
+// colouredRepoName is how repo reads on the config screen: with tab
+// colours on, after its colour if it is tracked, or else after a blank as
+// wide, a dot and a space, so the names line up.
+func (m model) colouredRepoName(repo string) string {
+	if !m.experimental.TabColours {
+		return repo
+	}
+	dot := m.repoDot(repo)
+	if dot == "" || !slices.Contains(m.repos, repo) {
+		dot = "  "
+	}
+	return dot + " " + repo
+}
+
+// recolourable is the repo r gives a new colour: the tracked repo under the
+// config screen's cursor, while tab colours are on.
+func (m model) recolourable() (string, bool) {
+	rows := m.configRows()
+	if !m.experimental.TabColours || m.cfgCursor >= len(rows) || !slices.Contains(m.repos, rows[m.cfgCursor]) {
+		return "", false
+	}
+	return rows[m.cfgCursor], true
+}
+
+// recolourKey is r on the config screen, which gives the tracked repo
+// under the cursor a new colour.
+func (m *model) recolourKey(key string) (tea.Cmd, bool) {
+	repo, ok := m.recolourable()
+	if key != "r" || !ok {
+		return nil, false
+	}
+	return m.recolour(repo), true
+}
+
+// recolourKeys is r in the config screen's legend, on a tracked repo.
+func (m model) recolourKeys() []string {
+	if _, ok := m.recolourable(); ok {
+		return []string{"r", "new colour"}
+	}
+	return nil
+}
+
 // applyTabs takes in how a sync went, and starts the one asked for while it
 // ran, if any. A sync that failed is tried again on the next change.
 func (m *model) applyTabs(msg tabsMsg) tea.Cmd {
-	m.tabsSyncing = false
+	m.tabColours.syncing = false
 	if msg.err != nil {
 		m.actionErr = fmt.Errorf("could not colour the ghostty tabs: %w", msg.err)
 	} else {
-		m.tabTitles, m.tabsSynced = msg.titles, true
+		m.tabColours.titles, m.tabColours.synced = msg.titles, true
 	}
-	if m.tabsAgain {
-		m.tabsAgain = false
+	if m.tabColours.again {
+		m.tabColours.again = false
 		return m.syncTabs()
 	}
 	return nil
@@ -278,18 +342,18 @@ func (m *model) applyTabs(msg tabsMsg) tea.Cmd {
 
 // clearTabs gives the tabs prs coloured their own titles back, as it quits.
 func (m model) clearTabs() {
-	if m.env.ghostty != nil && (len(m.tabTitles) > 0 || m.tabsSyncing) {
+	if m.env.ghostty != nil && (len(m.tabColours.titles) > 0 || m.tabColours.syncing) {
 		_ = m.env.ghostty.SetTitles(nil, tabPrefixes())
 	}
 }
 
 // tabPrefixes is how every title prs gives a tab starts: one of
-// tabColours' dots and a space. Ghostty clears a title that starts so when
+// palette' dots and a space. Ghostty clears a title that starts so when
 // prs no longer wants it, which also catches one left from a prs that did
 // not quit cleanly.
 func tabPrefixes() []string {
-	prefixes := make([]string, len(tabColours))
-	for i, c := range tabColours {
+	prefixes := make([]string, len(palette))
+	for i, c := range palette {
 		prefixes[i] = c.dot + " "
 	}
 	return prefixes

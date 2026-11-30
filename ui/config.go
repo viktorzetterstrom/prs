@@ -69,12 +69,12 @@ var experiments = []experiment{
 }
 
 // applyChange persists the config and invalidates the view so the next
-// visit refetches with the new repos and settings. A newly tracked repo
-// gets a colour while tab colours are on.
-func (m *model) applyChange() {
+// visit refetches with the new repos and settings. It tells the features
+// first, and returns what they make of it.
+func (m *model) applyChange() tea.Cmd {
 	m.cfgDirty = true
 	m.gen++
-	m.ensureColours()
+	cmd := m.configChanged()
 	m.saveConfig()
 	for i := range m.tabs {
 		m.tabs[i].reset()
@@ -82,6 +82,7 @@ func (m *model) applyChange() {
 	if m.cfgCursor >= m.configRowCount() {
 		m.cfgCursor = max(0, m.configRowCount()-1)
 	}
+	return cmd
 }
 
 const suggestedTitle = "suggested from your recent prs"
@@ -163,16 +164,6 @@ func (m *model) trackRepo(repo string) {
 	m.repos = repos
 }
 
-// recolourable is the repo r gives a new colour: the tracked repo under the
-// cursor, while tab colours are on.
-func (m model) recolourable() (string, bool) {
-	rows := m.configRows()
-	if !m.experimental.TabColours || m.cfgCursor >= len(rows) || !slices.Contains(m.repos, rows[m.cfgCursor]) {
-		return "", false
-	}
-	return rows[m.cfgCursor], true
-}
-
 // configRowCount is every row the cursor can reach: the repos, then the
 // experimental settings below them.
 func (m model) configRowCount() int { return len(m.configRows()) + len(experiments) }
@@ -203,6 +194,9 @@ func (m model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfgCursor = cursor
 		return m, nil
 	}
+	if cmd, ok := m.configKey(key); ok {
+		return m, cmd
+	}
 	switch key {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -218,17 +212,11 @@ func (m model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			} else {
 				m.trackRepo(repo)
 			}
-			m.applyChange()
-			return m, m.syncTabs()
+			return m, m.applyChange()
 		case i < len(experiments):
 			flag := experiments[i].flag(&m.experimental)
 			*flag = !*flag
-			m.applyChange()
-			return m, m.syncTabs()
-		}
-	case "r":
-		if repo, ok := m.recolourable(); ok {
-			return m, m.recolour(repo)
+			return m, m.applyChange()
 		}
 	case "a":
 		m.mode = modeAddRepo
@@ -258,8 +246,7 @@ func (m model) updateAddRepo(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		if !slices.Contains(m.repos, repo) {
 			m.trackRepo(repo)
-			m.applyChange()
-			cmd = m.syncTabs()
+			cmd = m.applyChange()
 		}
 		m.cfgCursor = slices.Index(m.configRows(), repo)
 		return m, cmd
@@ -300,16 +287,7 @@ func (m model) viewConfig() string {
 			if slices.Contains(m.repos, repo) {
 				mark = checkedStyle.Render("✓")
 			}
-			line := mark + " " + repo
-			if m.experimental.TabColours {
-				// A tracked repo shows its colour; the others leave its
-				// width blank, a dot and a space, so the names line up.
-				dot := m.repoDot(repo)
-				if dot == "" || !slices.Contains(m.repos, repo) {
-					dot = "  "
-				}
-				line = mark + " " + dot + " " + repo
-			}
+			line := mark + " " + m.configRepoName(repo)
 			if row == m.cfgCursor && m.mode == modeConfig {
 				b.WriteString(repoSelectedStyle.Render("➤ " + line))
 			} else {
@@ -379,10 +357,7 @@ func (m model) viewConfig() string {
 			b.WriteString("\n")
 		}
 		keys := []string{"↑/↓", "move", "space", "toggle", "a", "add by name", "enter", "done"}
-		if _, ok := m.recolourable(); ok {
-			keys = append(keys, "r", "new colour")
-		}
-		b.WriteString(hints(keys...))
+		b.WriteString(hints(append(keys, m.configKeys()...)...))
 	}
 	return b.String()
 }

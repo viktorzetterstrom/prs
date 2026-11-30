@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -23,6 +24,43 @@ import (
 // This file is the experimental "claude sessions" feature: PRs that have a
 // Claude Code session get a mark, and s opens that session. See package
 // claude for where the sessions come from.
+
+// sessionsState is what the Claude sessions feature keeps.
+type sessionsState struct {
+	// index reads the session transcripts, links is the sessions linked to
+	// each PR, started the sessions started with n, kept in sessions.json,
+	// and info what their transcripts say, by ID.
+	index   *claude.Index
+	links   map[claude.PRKey][]claude.Session
+	started []config.Session
+	info    map[string]claude.Session
+	// frame is where the busy marks' animation is, and animating says its
+	// frames are ticking.
+	frame     int
+	animating bool
+	// prompt is n's, and removing the session d asks about removing.
+	prompt   sessionPrompt
+	removing config.Session
+}
+
+// sessionPrompt is n's prompt: the name typed so far, in input, the repo
+// the new session starts in, and its checkout, dir, which findCheckout
+// looks up while the name is typed, in prefer first. found says the lookup
+// for repo is done, and pending that enter came first, so the session
+// starts as soon as it is, named name. For a fresh session for a PR or a
+// stack, prs is their numbers and work what the prompt calls them; both
+// are empty for new work.
+type sessionPrompt struct {
+	input   textinput.Model
+	repo    string
+	prefer  string
+	dir     string
+	found   bool
+	pending bool
+	name    string
+	prs     []int
+	work    string
+}
 
 // sessionsMsg carries what fetchSessions found: the sessions linked to each
 // PR, which sessions are running, and what the transcripts say about the
@@ -48,7 +86,7 @@ type sessionOpenedMsg struct {
 // looks up the sessions started with n. Whatever fails stays empty: the
 // marks are a convenience, not worth an error on screen.
 func (m model) fetchSessions() tea.Cmd {
-	ix, started, runningNow := m.sessionIndex, m.startedIDs(), m.env.running
+	ix, started, runningNow := m.sessions.index, m.startedIDs(), m.env.running
 	return func() tea.Msg {
 		if github.DemoMode {
 			return demoSessions()
@@ -58,10 +96,162 @@ func (m model) fetchSessions() tea.Cmd {
 	}
 }
 
+// newSessionsState is what the feature starts with: the sessions started
+// with n, from sessions.json, except in demo mode, which reads nothing. A
+// list that cannot be read starts empty; the next session started writes a
+// fresh one.
+func newSessionsState() sessionsState {
+	input := textinput.New()
+	input.Placeholder = "name it, or leave empty"
+	input.CharLimit = 100
+	input.Width = 40
+	s := sessionsState{index: claude.NewIndex(), prompt: sessionPrompt{input: input}}
+	if !github.DemoMode {
+		s.started, _ = config.LoadSessions()
+	}
+	return s
+}
+
+// sessionRows is what the feature changes about the list's rows on tab
+// t: repo headings can be selected, so n can start a session in a repo
+// with no PRs, and the open tab lists the sessions started with n for new
+// work, by lower-cased repo. One started for a PR or a stack shows on its
+// row instead.
+func (m model) sessionRows(t tab) syncOptions {
+	opts := syncOptions{headings: true}
+	if t != tabOpen {
+		return opts
+	}
+	opts.sessions = map[string][]*config.Session{}
+	for i := range m.sessions.started {
+		s := &m.sessions.started[i]
+		if len(s.PRs) > 0 {
+			continue
+		}
+		repo := strings.ToLower(s.Repo)
+		opts.sessions[repo] = append(opts.sessions[repo], s)
+	}
+	return opts
+}
+
+// updateSessions handles the feature's messages.
+func (m *model) updateSessions(msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case sessionsMsg:
+		m.applySessions(msg)
+		return m.setRunning(msg.running), true
+
+	case frameMsg:
+		return m.nextFrameOrStop(), true
+
+	case refreshSessionsMsg:
+		if !m.experimental.ClaudeSessions {
+			return nil, true
+		}
+		return m.fetchSessions(), true
+
+	case sessionOpenedMsg:
+		m.notice, m.actionErr = msg.notice, msg.err
+		return afterOpening(), true
+
+	case sessionRemovedMsg:
+		switch {
+		case msg.err != nil:
+			m.actionErr = msg.err
+		case msg.closed != "":
+			m.notice = fmt.Sprintf("removed %q, stopped its claude session and closed its %s", msg.title, msg.closed)
+		case msg.lingering:
+			m.notice = fmt.Sprintf("removed %q and stopped its claude session, which has not exited yet, so its tab stays open", msg.title)
+		case msg.stopped:
+			m.notice = fmt.Sprintf("removed %q and stopped its claude session", msg.title)
+		default:
+			m.notice = fmt.Sprintf("removed %q", msg.title)
+		}
+		return afterOpening(), true
+
+	case checkoutMsg:
+		if msg.repo != m.sessions.prompt.repo {
+			// A lookup for a repo tab has since moved away from.
+			return nil, true
+		}
+		m.sessions.prompt.dir, m.sessions.prompt.found = msg.dir, true
+		if m.sessions.prompt.pending {
+			m.sessions.prompt.pending = false
+			next, cmd := m.startSession()
+			*m = next.(model)
+			return cmd, true
+		}
+		return nil, true
+	}
+	return nil, false
+}
+
+// sessionKey handles the feature's keys on the list: s opens a session, n
+// and N start one, and d removes one.
+func (m model) sessionKey(key string) (tea.Model, tea.Cmd, bool) {
+	m.copied, m.actionErr = false, nil
+	var next tea.Model
+	var cmd tea.Cmd
+	switch key {
+	case "s":
+		next, cmd = m.openSession()
+	case "n", "N":
+		next, cmd = m.promptNewSession(key == "N")
+	case "d":
+		next, cmd = m.confirmRemove()
+	default:
+		return m, nil, false
+	}
+	return next, cmd, true
+}
+
+// sessionKeys is the feature's keys in the list's legend: s opens the
+// session, n starts one for the repo, and, on a PR or a stack, N starts a
+// fresh one for it.
+func (m model) sessionKeys() []string {
+	keys := []string{"s", "claude", "n", "repo"}
+	if pr, ok := m.selectedWork(); ok {
+		what := "pr"
+		if pr.Stack != nil {
+			what = "stack"
+		}
+		// The empty pair keeps r and c in a column of their own.
+		keys = append(keys, "N", what, "", "")
+	}
+	return keys
+}
+
+// sessionRowKeys is the legend's actions on the row of a session started
+// with n, which has no Slack line or page of its own. ok says the cursor
+// is on one.
+func (m model) sessionRowKeys() ([]string, bool) {
+	if row, ok := m.selectedRow(); !ok || row.session == nil {
+		return nil, false
+	}
+	// The empty pair keeps r and c in a column of their own.
+	return []string{"s", "open", "n", "repo", "d", "remove", "", ""}, true
+}
+
+// sessionFooter is the footer's line and legend while n's prompt or d's
+// question is open. ok says one is.
+func (m model) sessionFooter() (string, []string, bool) {
+	switch m.mode {
+	case modeNewSession:
+		keys := []string{"enter", "start", "esc", "cancel"}
+		if len(m.repos) > 1 && m.sessions.prompt.work == "" {
+			keys = append(keys, "tab", "next repo")
+		}
+		return itemStyle.Render(m.sessionPrompt() + m.sessions.prompt.input.View()), keys, true
+	case modeConfirmRemove:
+		return itemStyle.Render(m.removeQuestion()), []string{"y", "remove", "any other key", "keep"}, true
+	}
+	return "", nil, false
+}
+
 // startedIDs is the IDs of the sessions started with n.
 func (m model) startedIDs() []string {
-	ids := make([]string, len(m.started))
-	for i, s := range m.started {
+	ids := make([]string, len(m.sessions.started))
+	for i, s := range m.sessions.started {
 		ids[i] = s.ID
 	}
 	return ids
@@ -72,21 +262,21 @@ func (m model) startedIDs() []string {
 // list: its PR row carries its mark from now on. One started for open work
 // stays, as Claude Code does not link it to that work.
 func (m *model) applySessions(msg sessionsMsg) {
-	m.links, m.running, m.sessionInfo = msg.links, msg.running, msg.info
+	m.sessions.links, m.sessions.info = msg.links, msg.info
 	linked := map[string]bool{}
 	for _, sessions := range msg.links {
 		for _, s := range sessions {
 			linked[s.ID] = true
 		}
 	}
-	kept := m.started[:0:0]
-	for _, s := range m.started {
+	kept := m.sessions.started[:0:0]
+	for _, s := range m.sessions.started {
 		if len(s.PRs) > 0 || !linked[s.ID] {
 			kept = append(kept, s)
 		}
 	}
-	if len(kept) != len(m.started) {
-		m.started = kept
+	if len(kept) != len(m.sessions.started) {
+		m.sessions.started = kept
 		m.saveSessions()
 	}
 	m.syncList()
@@ -102,16 +292,16 @@ func (m *model) forgetDone(open []github.PR) {
 	for _, pr := range open {
 		isOpen[claude.Key(pr.Repo, pr.Number)] = true
 	}
-	kept := m.started[:0:0]
-	for _, s := range m.started {
+	kept := m.sessions.started[:0:0]
+	for _, s := range m.sessions.started {
 		tracked := slices.ContainsFunc(m.repos, func(r string) bool { return strings.EqualFold(r, s.Repo) })
 		stillOpen := slices.ContainsFunc(s.PRs, func(n int) bool { return isOpen[claude.Key(s.Repo, n)] })
 		if len(s.PRs) == 0 || !tracked || stillOpen || time.Since(s.Started) < historyWindow {
 			kept = append(kept, s)
 		}
 	}
-	if len(kept) != len(m.started) {
-		m.started = kept
+	if len(kept) != len(m.sessions.started) {
+		m.sessions.started = kept
 		m.saveSessions()
 	}
 }
@@ -122,7 +312,7 @@ func (m *model) saveSessions() {
 	if github.DemoMode {
 		return
 	}
-	if err := config.SaveSessions(m.started); err != nil {
+	if err := config.SaveSessions(m.sessions.started); err != nil {
 		m.actionErr = fmt.Errorf("could not save the session list: %w", err)
 	}
 }
@@ -145,7 +335,7 @@ func (m model) sessionFor(pr github.PR) (prSession, bool) {
 		return prSession{}, false
 	}
 	for _, s := range sessions {
-		if l, ok := m.running[s.ID]; ok {
+		if l, ok := m.live.running[s.ID]; ok {
 			return prSession{Session: s, live: l, running: true}, true
 		}
 	}
@@ -166,10 +356,10 @@ func (m model) sessionsFor(pr github.PR) []claude.Session {
 		}
 	}
 	for _, p := range m.stackOf(pr) {
-		for _, s := range m.links[claude.Key(p.Repo, p.Number)] {
+		for _, s := range m.sessions.links[claude.Key(p.Repo, p.Number)] {
 			add(s)
 		}
-		for _, s := range m.started {
+		for _, s := range m.sessions.started {
 			if strings.EqualFold(s.Repo, p.Repo) && slices.Contains(s.PRs, p.Number) {
 				add(m.startedSession(s))
 			}
@@ -198,7 +388,7 @@ func (m model) stackOf(pr github.PR) []github.PR {
 // startedSession is what is known of a session started with n: what its
 // transcript says, or until it has one, what prs saved.
 func (m model) startedSession(s config.Session) claude.Session {
-	if info, ok := m.sessionInfo[s.ID]; ok {
+	if info, ok := m.sessions.info[s.ID]; ok {
 		return info
 	}
 	return claude.Session{ID: s.ID, Dir: s.Dir, Updated: s.Started, Title: s.Name, Named: s.Name != ""}
@@ -238,7 +428,7 @@ const frameInterval = 120 * time.Millisecond
 // busyTag is the mark of a session Claude is busy in, on the frame the
 // animation is at.
 func (m model) busyTag() sessionTag {
-	return sessionTag{sessionFrames[m.frame%len(sessionFrames)], sessionWorkingStyle}
+	return sessionTag{sessionFrames[m.sessions.frame%len(sessionFrames)], sessionWorkingStyle}
 }
 
 // sessionTag is the mark of the PR's session, if it has one.
@@ -274,7 +464,7 @@ func (m model) openSession() (tea.Model, tea.Cmd) {
 	row, ok := m.selectedRow()
 	if ok && row.session != nil {
 		s := prSession{Session: claude.Session{ID: row.session.ID, Dir: row.session.Dir}}
-		if l, ok := m.running[row.session.ID]; ok {
+		if l, ok := m.live.running[row.session.ID]; ok {
 			s.live, s.running = l, true
 		}
 		return m.open(s, fmt.Sprintf("%q", m.sessionTitle(*row.session)))
@@ -437,16 +627,16 @@ func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	repo, prefer := m.repos[0], ""
-	m.sessionPRs, m.sessionWork = nil, ""
+	m.sessions.prompt.prs, m.sessions.prompt.work = nil, ""
 	if fresh {
 		pr, ok := m.selectedWork()
 		if !ok {
 			m.notice = "N starts a fresh claude session for a pr or a stack"
 			return m, nil
 		}
-		repo, m.sessionWork = pr.Repo, m.workName(pr)
+		repo, m.sessions.prompt.work = pr.Repo, m.workName(pr)
 		for _, p := range m.stackOf(pr) {
-			m.sessionPRs = append(m.sessionPRs, p.Number)
+			m.sessions.prompt.prs = append(m.sessions.prompt.prs, p.Number)
 		}
 		if s, ok := m.sessionFor(pr); ok {
 			prefer = s.Dir
@@ -463,21 +653,21 @@ func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 		}
 	}
 	m.mode = modeNewSession
-	m.sessionInput.SetValue("")
-	return m, tea.Batch(m.sessionInput.Focus(), m.lookUpCheckout(repo, prefer))
+	m.sessions.prompt.input.SetValue("")
+	return m, tea.Batch(m.sessions.prompt.input.Focus(), m.lookUpCheckout(repo, prefer))
 }
 
 // lookUpCheckout points the new session at repo and starts looking for its
 // checkout, in prefer first unless it is "".
 func (m *model) lookUpCheckout(repo, prefer string) tea.Cmd {
-	m.sessionRepo, m.sessionPrefer, m.sessionDir, m.sessionFound, m.sessionPending = repo, prefer, "", false, false
-	return findCheckout(repo, prefer, m.sessionIndex, m.env.checkout)
+	m.sessions.prompt.repo, m.sessions.prompt.prefer, m.sessions.prompt.dir, m.sessions.prompt.found, m.sessions.prompt.pending = repo, prefer, "", false, false
+	return findCheckout(repo, prefer, m.sessions.index, m.env.checkout)
 }
 
 // sessionPrompt is n's prompt, before the name typed so far.
 func (m model) sessionPrompt() string {
-	if m.sessionWork != "" {
-		return "new claude session for " + m.sessionWork + " in " + m.sessionWhere() + ": "
+	if m.sessions.prompt.work != "" {
+		return "new claude session for " + m.sessions.prompt.work + " in " + m.sessionWhere() + ": "
 	}
 	return "new claude session in " + m.sessionWhere() + ": "
 }
@@ -485,14 +675,14 @@ func (m model) sessionPrompt() string {
 // sessionWhere is where n's prompt says the session will start: the
 // checkout's folder once it is known.
 func (m model) sessionWhere() string {
-	short := github.PR{Repo: m.sessionRepo}.ShortRepo()
+	short := github.PR{Repo: m.sessions.prompt.repo}.ShortRepo()
 	switch {
-	case !m.sessionFound:
+	case !m.sessions.prompt.found:
 		return short + " (finding its folder…)"
-	case m.sessionDir == "":
+	case m.sessions.prompt.dir == "":
 		return short + " (no checkout found)"
 	}
-	return tildePath(m.sessionDir)
+	return tildePath(m.sessions.prompt.dir)
 }
 
 // tildePath writes a path in the home directory as ~/….
@@ -514,35 +704,35 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "esc":
 		m.mode = modeList
-		m.sessionInput.Blur()
+		m.sessions.prompt.input.Blur()
 		return m, nil
 	case "tab":
-		if m.sessionWork != "" {
+		if m.sessions.prompt.work != "" {
 			// A session for a PR or a stack starts in its repo.
 			return m, nil
 		}
-		i := slices.Index(m.repos, m.sessionRepo)
+		i := slices.Index(m.repos, m.sessions.prompt.repo)
 		return m, m.lookUpCheckout(m.repos[(i+1)%len(m.repos)], "")
 	case "enter":
 		m.mode = modeList
-		m.sessionInput.Blur()
-		m.sessionName = strings.TrimSpace(m.sessionInput.Value())
+		m.sessions.prompt.input.Blur()
+		m.sessions.prompt.name = strings.TrimSpace(m.sessions.prompt.input.Value())
 		if github.DemoMode {
-			if m.sessionWork != "" {
-				m.notice = "demo mode: n would start a fresh claude session for " + m.sessionWork
+			if m.sessions.prompt.work != "" {
+				m.notice = "demo mode: n would start a fresh claude session for " + m.sessions.prompt.work
 			} else {
-				m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessionRepo)
+				m.notice = fmt.Sprintf("demo mode: n would start a claude session in %s", m.sessions.prompt.repo)
 			}
 			return m, nil
 		}
-		if !m.sessionFound {
-			m.sessionPending = true
+		if !m.sessions.prompt.found {
+			m.sessions.prompt.pending = true
 			return m, nil
 		}
 		return m.startSession()
 	}
 	var cmd tea.Cmd
-	m.sessionInput, cmd = m.sessionInput.Update(msg)
+	m.sessions.prompt.input, cmd = m.sessions.prompt.input.Update(msg)
 	return m, cmd
 }
 
@@ -552,9 +742,9 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // remembers it, with the PRs it is for, so the list can show it: on its own
 // row until it has a PR, or on its PR's or stack's.
 func (m model) startSession() (tea.Model, tea.Cmd) {
-	dir, name := m.sessionDir, m.sessionName
+	dir, name := m.sessions.prompt.dir, m.sessions.prompt.name
 	if dir == "" {
-		m.notice = fmt.Sprintf("found no checkout of %s on this machine", m.sessionRepo)
+		m.notice = fmt.Sprintf("found no checkout of %s on this machine", m.sessions.prompt.repo)
 		return m, nil
 	}
 	id, err := newSessionID()
@@ -562,7 +752,7 @@ func (m model) startSession() (tea.Model, tea.Cmd) {
 		m.actionErr = fmt.Errorf("could not make a session id: %w", err)
 		return m, nil
 	}
-	m.started = append(m.started, config.Session{ID: id, Repo: m.sessionRepo, Name: name, Dir: dir, Started: time.Now(), PRs: m.sessionPRs})
+	m.sessions.started = append(m.sessions.started, config.Session{ID: id, Repo: m.sessions.prompt.repo, Name: name, Dir: dir, Started: time.Now(), PRs: m.sessions.prompt.prs})
 	m.saveSessions()
 	m.syncList()
 
@@ -587,15 +777,15 @@ func (m model) confirmRemove() (tea.Model, tea.Cmd) {
 		m.notice = "d removes sessions started with n"
 		return m, nil
 	}
-	m.removing = *row.session
+	m.sessions.removing = *row.session
 	m.mode = modeConfirmRemove
 	return m, nil
 }
 
 // removeQuestion is what the footer asks while confirmRemove waits.
 func (m model) removeQuestion() string {
-	q := fmt.Sprintf("remove %q", m.sessionTitle(m.removing))
-	if _, running := m.running[m.removing.ID]; running {
+	q := fmt.Sprintf("remove %q", m.sessionTitle(m.sessions.removing))
+	if _, running := m.live.running[m.sessions.removing.ID]; running {
 		if m.env.ghostty != nil {
 			return q + ", stop its claude session and close its tab?"
 		}
@@ -612,8 +802,8 @@ func (m model) updateConfirmRemove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "y":
-		s, title := m.removing, m.sessionTitle(m.removing)
-		m.started = slices.DeleteFunc(m.started, func(o config.Session) bool { return o.ID == s.ID })
+		s, title := m.sessions.removing, m.sessionTitle(m.sessions.removing)
+		m.sessions.started = slices.DeleteFunc(m.sessions.started, func(o config.Session) bool { return o.ID == s.ID })
 		m.saveSessions()
 		m.syncList()
 		return m, stopSession(m.env, s.ID, title)
@@ -694,7 +884,7 @@ func newSessionID() (string, error) {
 // transcript says, the name it was given at n, or else the title Claude Code
 // wrote for it.
 func (m model) sessionTitle(s config.Session) string {
-	info := m.sessionInfo[s.ID]
+	info := m.sessions.info[s.ID]
 	switch {
 	case info.Named:
 		return info.Title
@@ -708,7 +898,7 @@ func (m model) sessionTitle(s config.Session) string {
 
 // startedTag is the mark of a session started with n, coloured like a PR's.
 func (m model) startedTag(s config.Session) sessionTag {
-	l, running := m.running[s.ID]
+	l, running := m.live.running[s.ID]
 	return m.liveTag(l, running)
 }
 
@@ -738,7 +928,7 @@ func (m model) shownLive() (running, busy bool) {
 		}
 	}
 	for _, row := range v.rows {
-		if l, ok := m.running[sessionRowID(row)]; ok {
+		if l, ok := m.live.running[sessionRowID(row)]; ok {
 			running, busy = true, busy || l.Busy
 		}
 	}
@@ -764,10 +954,10 @@ func nextFrame() tea.Cmd {
 // animate starts the busy marks moving if the list shows one and they are
 // not moving already. The frames stop by themselves once none is shown.
 func (m *model) animate() tea.Cmd {
-	if _, busy := m.shownLive(); m.animating || !busy {
+	if _, busy := m.shownLive(); m.sessions.animating || !busy {
 		return nil
 	}
-	m.animating = true
+	m.sessions.animating = true
 	return nextFrame()
 }
 
@@ -775,42 +965,11 @@ func (m *model) animate() tea.Cmd {
 // sessionMark, when the list shows no busy session any more.
 func (m *model) nextFrameOrStop() tea.Cmd {
 	if _, busy := m.shownLive(); !busy {
-		m.animating, m.frame = false, 0
+		m.sessions.animating, m.sessions.frame = false, 0
 		return nil
 	}
-	m.frame = (m.frame + 1) % len(sessionFrames)
+	m.sessions.frame = (m.sessions.frame + 1) % len(sessionFrames)
 	return nextFrame()
-}
-
-// livePoll is how often prs asks which sessions run, while the list shows a
-// running session, so a busy mark stops soon after Claude does. The full
-// refresh asks too, but only every refreshInterval.
-const livePoll = 5 * time.Second
-
-// runningMsg carries which sessions are running, polled between refreshes.
-type runningMsg struct {
-	running map[string]claude.Live
-}
-
-// fetchRunning asks which sessions are running. Like fetchSessions, it
-// takes a failure for none.
-func (m model) fetchRunning() tea.Cmd {
-	runningNow := m.env.running
-	return func() tea.Msg {
-		if github.DemoMode {
-			return runningMsg{running: demoSessions().running}
-		}
-		running, _ := runningNow()
-		return runningMsg{running: running}
-	}
-}
-
-// pollLive reports whether it is time to ask which sessions run: the list
-// shows a running session or prs colours the tabs of every session, the
-// last answer is livePoll old, and no question is in flight.
-func (m model) pollLive() bool {
-	running, _ := m.shownLive()
-	return (running || m.colouringTabs()) && !m.polling && time.Since(m.runningAt) >= livePoll
 }
 
 // afterOpening refreshes the sessions a moment after one was opened: Claude

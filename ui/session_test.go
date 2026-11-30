@@ -121,7 +121,7 @@ func markOf(t *testing.T, m model, title string) string {
 
 func TestBusyMarkAnimatesUntilClaudeIsDone(t *testing.T) {
 	m := sessionModel(t)
-	if !m.animating {
+	if !m.sessions.animating {
 		t.Fatal("a busy session in the list should start the animation")
 	}
 	m, cmd := send(m, frameMsg{})
@@ -141,7 +141,7 @@ func TestBusyMarkAnimatesUntilClaudeIsDone(t *testing.T) {
 	// Claude finishes: the next frame stops the animation, back on the mark.
 	m, _ = send(m, runningMsg{running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010"}}})
 	m, cmd = send(m, frameMsg{})
-	if cmd != nil || m.animating {
+	if cmd != nil || m.sessions.animating {
 		t.Error("the frames should stop once no session is busy")
 	}
 	if got := markOf(t, m, "Busy one"); got != sessionMark {
@@ -150,7 +150,7 @@ func TestBusyMarkAnimatesUntilClaudeIsDone(t *testing.T) {
 
 	// And it starts again when Claude does.
 	m, cmd = send(m, runningMsg{running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010", Busy: true}}})
-	if cmd == nil || !m.animating {
+	if cmd == nil || !m.sessions.animating {
 		t.Error("a session turning busy should start the animation again")
 	}
 }
@@ -162,11 +162,11 @@ func TestBusyMarkAnimatesWhenItsPRLandsAfterItsSession(t *testing.T) {
 		links:   map[claude.PRKey][]claude.Session{claude.Key("a/one", 1): {{ID: busyID}}},
 		running: map[string]claude.Live{busyID: {PID: 10, TTY: "/dev/ttys010", Busy: true}},
 	})
-	if m.animating {
+	if m.sessions.animating {
 		t.Fatal("nothing busy is shown before the PR is")
 	}
 	m, cmd := send(m, refreshMsg{prs: []github.PR{{Number: 1, Title: "Busy one", Repo: "a/one", State: "OPEN"}}})
-	if cmd == nil || !m.animating {
+	if cmd == nil || !m.sessions.animating {
 		t.Error("the PR's arrival should start its busy mark moving")
 	}
 }
@@ -186,7 +186,7 @@ func TestSessionAskingForSomethingHasItsOwnMark(t *testing.T) {
 	if cmd != nil || markOf(t, m, "Busy one") != sessionMark {
 		t.Error("a session asking for something should not pulse: Claude is not working")
 	}
-	m.runningAt = time.Now().Add(-livePoll)
+	m.live.at = time.Now().Add(-livePoll)
 	if !m.pollLive() {
 		t.Error("it is still running, so it should still be polled")
 	}
@@ -206,12 +206,12 @@ func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
 	if m.pollLive() {
 		t.Error("sessions were just read; no need to ask again yet")
 	}
-	m.runningAt = time.Now().Add(-livePoll)
+	m.live.at = time.Now().Add(-livePoll)
 	if !m.pollLive() {
 		t.Fatal("with a running session in the list, prs should ask again after livePoll")
 	}
 	m, _ = send(m, tickMsg(time.Now()))
-	if !m.polling || m.pollLive() {
+	if !m.live.polling || m.pollLive() {
 		t.Error("a question in flight should not be asked again")
 	}
 
@@ -221,20 +221,20 @@ func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
 		t.Fatalf("fetchRunning should answer with a runningMsg, got %T", msg)
 	}
 	m, _ = send(m, msg)
-	if m.polling || markOf(t, m, "Busy one") != sessionMark {
+	if m.live.polling || markOf(t, m, "Busy one") != sessionMark {
 		t.Error("the answer should land and stop the busy mark")
 	}
 	if !m.cur().loaded || m.sessionTag(m.cur().ordered[0]).style.GetForeground() != sessionSavedStyle.GetForeground() {
 		t.Error("a session no longer running should be dim")
 	}
-	m.runningAt = time.Now().Add(-livePoll)
+	m.live.at = time.Now().Add(-livePoll)
 	if m.pollLive() {
 		t.Error("with nothing running in the list, the full refresh is enough")
 	}
 
-	m.runningAt = time.Now().Add(-livePoll)
+	m.live.at = time.Now().Add(-livePoll)
 	m, _ = send(m, runningMsg{running: map[string]claude.Live{idleID: {PID: 20, TTY: "/dev/ttys020"}}}, key("c"))
-	m.runningAt = time.Now().Add(-livePoll)
+	m.live.at = time.Now().Add(-livePoll)
 	if m.pollLive() {
 		t.Error("the config screen shows no sessions, so it needs no polling")
 	}
@@ -286,7 +286,7 @@ func TestSInGhosttyOpensATabForASavedSession(t *testing.T) {
 	g := useGhostty(&m)
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	cmd()
-	dir := m.links[claude.Key("a/one", 3)][0].Dir
+	dir := m.sessions.links[claude.Key("a/one", 3)][0].Dir
 	if want := []string{dir + ": claude --resume " + savedID}; g.calls() != 1 || !slices.Equal(g.tabs, want) {
 		t.Fatalf("s should open a tab that resumes the session in its folder: got %v, want %v", g.tabs, want)
 	}
@@ -350,7 +350,7 @@ func typeIn(m model, s string) model {
 // lookUp runs the checkout lookup n's prompt started and delivers its
 // result.
 func lookUp(m model) (model, tea.Cmd) {
-	return send(m, findCheckout(m.sessionRepo, m.sessionPrefer, m.sessionIndex, m.env.checkout)())
+	return send(m, findCheckout(m.sessions.prompt.repo, m.sessions.prompt.prefer, m.sessions.index, m.env.checkout)())
 }
 
 // In newSessionModel the selectable rows are: 0 heading one, 1 #1,
@@ -412,7 +412,7 @@ func TestNOnAPRStartsNewWorkInItsRepo(t *testing.T) {
 	}
 	m, _ = send(m, key("n"))
 	m, _ = lookUp(m)
-	if m.sessionRepo != "a/two" || m.sessionWork != "" || !strings.Contains(m.View(), "new claude session in /work/two:") {
+	if m.sessions.prompt.repo != "a/two" || m.sessions.prompt.work != "" || !strings.Contains(m.View(), "new claude session in /work/two:") {
 		t.Fatalf("n on #2 should start new work in a/two:\n%s", m.View())
 	}
 }
@@ -433,19 +433,19 @@ func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	g := useGhostty(&m)
 	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
-	if m.sessionRepo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
+	if m.sessions.prompt.repo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
 		t.Fatalf("N on #2 should ask for a session for #2, in a/two:\n%s", m.View())
 	}
 	if strings.Contains(m.View(), "tab next repo") {
 		t.Errorf("a session for a PR starts in its repo, so tab should not be offered:\n%s", m.View())
 	}
-	if m, _ = send(m, key("tab")); m.sessionRepo != "a/two" {
-		t.Errorf("tab should leave a session for a PR in its repo, got %q", m.sessionRepo)
+	if m, _ = send(m, key("tab")); m.sessions.prompt.repo != "a/two" {
+		t.Errorf("tab should leave a session for a PR in its repo, got %q", m.sessions.prompt.repo)
 	}
 	m, cmd := send(m, key("enter"))
 	cmd()
-	if len(g.tabs) != 1 || len(m.started) != 1 || !slices.Equal(m.started[0].PRs, []int{2}) {
-		t.Fatalf("the session should start, remembered as #2's: %+v", m.started)
+	if len(g.tabs) != 1 || len(m.sessions.started) != 1 || !slices.Equal(m.sessions.started[0].PRs, []int{2}) {
+		t.Fatalf("the session should start, remembered as #2's: %+v", m.sessions.started)
 	}
 	if saved, _ := config.LoadSessions(); len(saved) != 1 || !slices.Equal(saved[0].PRs, []int{2}) {
 		t.Fatalf("and be saved as #2's: %+v", saved)
@@ -454,13 +454,13 @@ func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	if strings.Contains(v, "new session") || !strings.HasSuffix(lineWith(t, v, "[#2]"), sessionMark) {
 		t.Fatalf("it should have no row of its own, and give #2 its mark:\n%s", v)
 	}
-	if s, ok := m.sessionFor(m.cur().ordered[1]); !ok || s.ID != m.started[0].ID {
+	if s, ok := m.sessionFor(m.cur().ordered[1]); !ok || s.ID != m.sessions.started[0].ID {
 		t.Fatalf("s on #2 should open the new session, got %+v", s)
 	}
 	// Claude Code never links it to #2, which it did not open, so the next
 	// read of the sessions keeps it.
 	m, _ = send(m, sessionsMsg{})
-	if len(m.started) != 1 {
+	if len(m.sessions.started) != 1 {
 		t.Fatal("a session for a PR should outlive a read of the sessions")
 	}
 }
@@ -482,12 +482,12 @@ func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {stale}}})
 	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
-	if m.sessionDir != "/work/two-feature" {
-		t.Fatalf("the fresh session should start where the stale one ran, got %q", m.sessionDir)
+	if m.sessions.prompt.dir != "/work/two-feature" {
+		t.Fatalf("the fresh session should start where the stale one ran, got %q", m.sessions.prompt.dir)
 	}
 	m, cmd := send(m, key("enter"))
 	cmd()
-	if s, _ := m.sessionFor(m.cur().ordered[1]); s.ID == savedID || s.ID != m.started[0].ID {
+	if s, _ := m.sessionFor(m.cur().ordered[1]); s.ID == savedID || s.ID != m.sessions.started[0].ID {
 		t.Fatalf("#2's session should now be the fresh one, got %s", s.ID)
 	}
 }
@@ -533,15 +533,15 @@ func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 		t.Errorf("on a layer, N should be offered for the stack:\n%s", v)
 	}
 	m, _ = send(m, key("N"))
-	if !strings.Contains(m.View(), "new claude session for #5's stack in") || !slices.Equal(m.sessionPRs, []int{5, 6}) {
-		t.Fatalf("N on a layer should be for the stack, bottom first: %v\n%s", m.sessionPRs, m.View())
+	if !strings.Contains(m.View(), "new claude session for #5's stack in") || !slices.Equal(m.sessions.prompt.prs, []int{5, 6}) {
+		t.Fatalf("N on a layer should be for the stack, bottom first: %v\n%s", m.sessions.prompt.prs, m.View())
 	}
 }
 
 func TestSessionsForDoneWorkAreForgotten(t *testing.T) {
 	m := newSessionModel(t)
 	old := time.Now().Add(-8 * 24 * time.Hour)
-	m.started = []config.Session{
+	m.sessions.started = []config.Session{
 		{ID: "done", Repo: "a/two", Started: old, PRs: []int{9}},
 		{ID: "open", Repo: "a/two", Started: old, PRs: []int{2}},
 		{ID: "young", Repo: "a/two", Started: time.Now(), PRs: []int{9}},
@@ -549,12 +549,12 @@ func TestSessionsForDoneWorkAreForgotten(t *testing.T) {
 		{ID: "new work", Repo: "a/two", Started: old},
 	}
 	m, _ = send(m, refreshMsg{tab: tabOpen, prs: m.cur().prs, errs: []github.RepoError{{Repo: "a/one"}}})
-	if len(m.started) != 5 {
+	if len(m.sessions.started) != 5 {
 		t.Fatal("a fetch with errors cannot tell what was closed, so nothing should go")
 	}
 	m, _ = send(m, refreshMsg{tab: tabOpen, prs: m.cur().prs})
 	var ids []string
-	for _, s := range m.started {
+	for _, s := range m.sessions.started {
 		ids = append(ids, s.ID)
 	}
 	if !slices.Equal(ids, []string{"open", "young", "untracked", "new work"}) {
@@ -573,10 +573,10 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 		t.Fatal("enter should close the prompt and start the session")
 	}
 	cmd()
-	if len(m.started) != 1 {
-		t.Fatalf("the new session should be remembered: %+v", m.started)
+	if len(m.sessions.started) != 1 {
+		t.Fatalf("the new session should be remembered: %+v", m.sessions.started)
 	}
-	id := m.started[0].ID
+	id := m.sessions.started[0].ID
 	if want := []string{"/work/two: claude --session-id " + id + ` --name 'it'\''s NOTO-1'`}; !slices.Equal(g.tabs, want) {
 		t.Errorf("n should open a tab in the checkout that starts the session: got %v, want %v", g.tabs, want)
 	}
@@ -600,7 +600,7 @@ func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 	g := useGhostty(&m)
 	m, _ = send(m, key("end"), key("n"))
 	m, cmd := send(m, key("enter"))
-	if cmd != nil || g.calls() != 0 || !m.sessionPending {
+	if cmd != nil || g.calls() != 0 || !m.sessions.prompt.pending {
 		t.Fatal("enter before the lookup is done should wait for it")
 	}
 	m, cmd = lookUp(m)
@@ -608,7 +608,7 @@ func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 		t.Fatal("the session should start as soon as its folder is found")
 	}
 	cmd()
-	if len(m.started) != 1 || !slices.Equal(g.tabs, []string{"/work/two: claude --session-id " + m.started[0].ID}) {
+	if len(m.sessions.started) != 1 || !slices.Equal(g.tabs, []string{"/work/two: claude --session-id " + m.sessions.started[0].ID}) {
 		t.Fatalf("expected an unnamed session to start with only its id: %v", g.tabs)
 	}
 }
@@ -675,7 +675,7 @@ func withStarted(t *testing.T) (model, config.Session) {
 	if err := config.SaveSessions([]config.Session{s}); err != nil {
 		t.Fatal(err)
 	}
-	m.started, _ = config.LoadSessions()
+	m.sessions.started, _ = config.LoadSessions()
 	m.syncList()
 	return m, s
 }
@@ -698,7 +698,7 @@ func TestStartedSessionRowTakesClaudesTitle(t *testing.T) {
 
 func TestStartedSessionMarkLinesUpWithThePRs(t *testing.T) {
 	m, s := withStarted(t)
-	m.started[0].Name = "A session title longer than any of the PR titles"
+	m.sessions.started[0].Name = "A session title longer than any of the PR titles"
 	m, _ = send(m, refreshMsg{prs: []github.PR{
 		{Number: 1, Title: "In one", Repo: "a/one", State: "OPEN"},
 		{Number: 2, Title: "In two", Repo: "a/two", State: "OPEN", ReviewDecision: "APPROVED"},
@@ -722,7 +722,7 @@ func TestStartedSessionMarkLinesUpWithThePRs(t *testing.T) {
 
 func TestStartedSessionRowFollowsARename(t *testing.T) {
 	m, s := withStarted(t)
-	m.started[0].Name = "Custom emojis in courses"
+	m.sessions.started[0].Name = "Custom emojis in courses"
 	m, _ = send(m, sessionsMsg{info: map[string]claude.Session{s.ID: {ID: s.ID, Title: "Emoji support for course text"}}})
 	if !hasSessionRow(m.View(), "Custom emojis in courses", sessionMark) {
 		t.Fatalf("the name given at n should beat a title Claude wrote:\n%s", ansi.Strip(m.View()))
@@ -736,7 +736,7 @@ func TestStartedSessionRowFollowsARename(t *testing.T) {
 func TestStartedSessionRowGoesOnceItHasAPR(t *testing.T) {
 	m, s := withStarted(t)
 	m, _ = send(m, sessionsMsg{links: map[claude.PRKey][]claude.Session{claude.Key("a/two", 2): {{ID: s.ID}}}})
-	if len(m.started) != 0 || strings.Contains(ansi.Strip(m.View()), "new session") {
+	if len(m.sessions.started) != 0 || strings.Contains(ansi.Strip(m.View()), "new session") {
 		t.Fatalf("a session with a PR should leave the list:\n%s", ansi.Strip(m.View()))
 	}
 	if saved, _ := config.LoadSessions(); len(saved) != 0 {
@@ -830,7 +830,7 @@ func TestDRemovesAStartedSessionAfterAsking(t *testing.T) {
 	}
 	m, cmd := send(m, key("y"))
 	m, _ = send(m, cmd())
-	if len(m.started) != 0 || hasSessionRow(m.View(), "new session", sessionMark) {
+	if len(m.sessions.started) != 0 || hasSessionRow(m.View(), "new session", sessionMark) {
 		t.Fatalf("y should take the session off the list:\n%s", ansi.Strip(m.View()))
 	}
 	if saved, _ := config.LoadSessions(); len(saved) != 0 {
@@ -865,15 +865,15 @@ func TestAnyOtherKeyKeepsTheSession(t *testing.T) {
 	stopped := stubStopping(&m, map[string]claude.Live{})
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	m, cmd := send(m, key("n"))
-	if cmd != nil || m.mode != modeList || len(m.started) != 1 || len(*stopped) != 0 {
-		t.Fatalf("any key but y should keep the session: mode=%v started=%d", m.mode, len(m.started))
+	if cmd != nil || m.mode != modeList || len(m.sessions.started) != 1 || len(*stopped) != 0 {
+		t.Fatalf("any key but y should keep the session: mode=%v started=%d", m.mode, len(m.sessions.started))
 	}
 }
 
 func TestDOnAPRDoesNothing(t *testing.T) {
 	m, _ := withStarted(t)
 	m, _ = send(m, key("end"), key("d"))
-	if m.mode != modeList || len(m.started) != 1 || !strings.Contains(m.View(), "d removes sessions started with n") {
+	if m.mode != modeList || len(m.sessions.started) != 1 || !strings.Contains(m.View(), "d removes sessions started with n") {
 		t.Fatalf("d on a PR should only explain itself:\n%s", m.View())
 	}
 }

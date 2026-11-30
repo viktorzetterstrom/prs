@@ -85,18 +85,18 @@ func TestReposKeepTheirColoursAndShareOutTheRest(t *testing.T) {
 	}
 
 	var repos []string
-	for i := range len(tabColours) + 1 {
+	for i := range len(palette) + 1 {
 		repos = append(repos, "o/r"+string(rune('a'+i)))
 	}
 	got = assignColours(repos, nil)
 	seen := map[string]bool{}
-	for _, r := range repos[:len(tabColours)] {
+	for _, r := range repos[:len(palette)] {
 		seen[got[r]] = true
 	}
-	if len(seen) != len(tabColours) {
-		t.Errorf("the first %d repos should each get a colour of their own: %v", len(tabColours), got)
+	if len(seen) != len(palette) {
+		t.Errorf("the first %d repos should each get a colour of their own: %v", len(palette), got)
 	}
-	if extra := got[repos[len(tabColours)]]; extra != tabColours[0].name {
+	if extra := got[repos[len(palette)]]; extra != palette[0].name {
 		t.Errorf("once every colour is taken they go round again, from the first: got %q", extra)
 	}
 }
@@ -106,15 +106,15 @@ func TestANewColourIsOneNoOtherRepoHas(t *testing.T) {
 	pick := func(n int) int { offered = n; return n - 1 }
 
 	got := newColour("A/One", map[string]string{"a/one": "blue", "b/two": "green"}, pick)
-	if got != "brown" || offered != len(tabColours)-2 {
-		t.Errorf("got %q of %d choices; want the last of the %d colours neither repo has", got, offered, len(tabColours)-2)
+	if got != "brown" || offered != len(palette)-2 {
+		t.Errorf("got %q of %d choices; want the last of the %d colours neither repo has", got, offered, len(palette)-2)
 	}
 
 	all := map[string]string{"a/one": "blue"}
-	for i, c := range tabColours {
+	for i, c := range palette {
 		all["o/r"+string(rune('a'+i))] = c.name
 	}
-	if got := newColour("a/one", all, pick); got == "blue" || offered != len(tabColours)-1 {
+	if got := newColour("a/one", all, pick); got == "blue" || offered != len(palette)-1 {
 		t.Errorf("with every colour taken, any but its own will do: got %q of %d", got, offered)
 	}
 }

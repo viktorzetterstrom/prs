@@ -12,7 +12,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/viktorzetterstrom/prs/claude"
 	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
@@ -159,64 +158,24 @@ type model struct {
 	// the config screen and saved with the repo list.
 	experimental config.Experimental
 
-	// The Claude sessions feature: sessionIndex reads the session
-	// transcripts, links is the sessions linked to each PR, and running the
-	// sessions running right now, by ID. See session.go.
-	sessionIndex *claude.Index
-	links        map[claude.PRKey][]claude.Session
-	running      map[string]claude.Live
-	// runningAt is when running was last asked for, and polling says a
-	// question is in flight between refreshes (see pollLive).
-	runningAt time.Time
-	polling   bool
-	// frame is where the busy marks' animation is, and animating says its
-	// frames are ticking.
-	frame     int
-	animating bool
+	// What the experimental features keep, each in its own struct, defined
+	// in the feature's file: live is which Claude sessions run, which the
+	// session marks and tab colours both follow (live.go), sessions is the
+	// Claude sessions feature's (session.go), and tabColours the tab
+	// colours feature's (tabcolours.go). features.go is where the rest of the
+	// list calls into them.
+	live       liveSessions
+	sessions   sessionsState
+	tabColours tabColourState
 
 	// usage is the Claude usage `prs statusline` saved, once hasUsage is
 	// set. See usage.go.
 	usage    config.Usage
 	hasUsage bool
-	// The tab colours feature: dirRepos is the repo each session's folder
-	// is a checkout of, and tabTitles the title each Ghostty terminal was
-	// last given, by tty, once tabsSynced. tabsSyncing says a sync is in
-	// flight, and tabsAgain that another was asked for meanwhile. See
-	// tabs.go.
-	dirRepos    *repoCache
-	tabTitles   map[string]string
-	tabsSynced  bool
-	tabsSyncing bool
-	tabsAgain   bool
-
-	// started is the sessions started with n that have no PR yet, kept in
-	// sessions.json; sessionInfo is what their transcripts say, by ID.
-	started     []config.Session
-	sessionInfo map[string]claude.Session
 
 	// notice is a passing note in the footer, such as "no claude session
 	// for #142", cleared by the next key press.
 	notice string
-
-	// n's prompt: the name typed so far, the repo the new session starts
-	// in, and its checkout, sessionDir, which findCheckout looks up while
-	// the name is typed, in sessionPrefer first. sessionFound says the
-	// lookup for sessionRepo is done, and sessionPending that enter came
-	// first, so the session starts as soon as it is. For a fresh session
-	// for a PR or a stack, sessionPRs is their numbers and sessionWork what
-	// the prompt calls them; both are empty for new work.
-	sessionInput   textinput.Model
-	sessionRepo    string
-	sessionPrefer  string
-	sessionDir     string
-	sessionFound   bool
-	sessionPending bool
-	sessionName    string
-	sessionPRs     []int
-	sessionWork    string
-
-	// removing is the session d asks about removing.
-	removing config.Session
 
 	mode      mode
 	cfgCursor int
@@ -286,10 +245,7 @@ func (m *model) startFetch() tea.Cmd {
 	}
 	m.cur().loading = true
 	cmds := []tea.Cmd{m.fetchPRs(m.tab), m.spinner.Tick}
-	if m.experimental.ClaudeSessions {
-		cmds = append(cmds, m.fetchSessions())
-	}
-	return tea.Batch(cmds...)
+	return tea.Batch(append(cmds, m.featureFetches()...)...)
 }
 
 // Init only returns commands. The loading flags they correspond to are set
@@ -299,9 +255,7 @@ func (m model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	if m.cur().loading {
 		cmds = append(cmds, m.fetchPRs(m.tab), m.spinner.Tick)
-		if m.experimental.ClaudeSessions {
-			cmds = append(cmds, m.fetchSessions())
-		}
+		cmds = append(cmds, m.featureFetches()...)
 	}
 	if m.suggestLoading {
 		cmds = append(cmds, m.fetchSuggestions(), m.spinner.Tick)
@@ -343,22 +297,7 @@ type syncOptions struct {
 	sessions map[string][]*config.Session
 }
 
-func (m model) syncOptions(t tab) syncOptions {
-	opts := syncOptions{headings: m.experimental.ClaudeSessions}
-	if m.experimental.ClaudeSessions && t == tabOpen {
-		opts.sessions = map[string][]*config.Session{}
-		for i := range m.started {
-			s := &m.started[i]
-			if len(s.PRs) > 0 {
-				// It shows on its PR's or stack's row.
-				continue
-			}
-			repo := strings.ToLower(s.Repo)
-			opts.sessions[repo] = append(opts.sessions[repo], s)
-		}
-	}
-	return opts
-}
+func (m model) syncOptions(t tab) syncOptions { return m.featureRows(t) }
 
 // sync regroups the fetched PRs by repo. With several repos tracked each
 // repo gets a heading (in tracked order) and repos with nothing to show say
@@ -542,6 +481,11 @@ func isNavKey(key string) bool {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// The experimental features handle their own messages (see
+	// features.go).
+	if cmd, ok := m.updateFeatures(msg); ok {
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -564,13 +508,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == modeList && v.loaded && !v.loading && time.Since(v.lastUpdated) >= refreshInterval {
 			cmds = append(cmds, m.startFetch())
 		}
-		if m.pollLive() {
-			m.polling = true
-			cmds = append(cmds, m.fetchRunning())
+		if cmd := m.pollIfDue(); cmd != nil {
+			cmds = append(cmds, cmd)
 		}
-		// A tab switch or leaving the config screen can bring a busy session
+		// A tab switch or leaving the config screen can bring other rows
 		// into view.
-		cmds = append(cmds, m.animate())
+		cmds = append(cmds, m.shownChanged())
 		return m, tea.Batch(cmds...)
 
 	case refreshMsg:
@@ -586,9 +529,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.prs = msg.prs
 			v.loaded = true
 		}
-		if msg.tab == tabOpen && len(msg.errs) == 0 && m.experimental.ClaudeSessions {
-			m.forgetDone(msg.prs)
-		}
+		m.prsArrived(msg)
 		v.err = nil
 		if len(msg.errs) > 0 {
 			errs := make([]error, len(msg.errs))
@@ -598,70 +539,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.err = errors.Join(errs...)
 		}
 		m.syncList()
-		// The PRs can land after their sessions, and bring a busy one along.
-		cmd := m.animate()
+		cmd := m.shownChanged()
 		return m, cmd
-
-	case sessionsMsg:
-		m.applySessions(msg)
-		m.runningAt = time.Now()
-		animate := m.animate()
-		tabs := m.syncTabs()
-		return m, tea.Batch(animate, tabs)
 
 	case usageMsg:
 		m.usage, m.hasUsage = msg.usage, msg.ok
-		return m, nil
-
-	case runningMsg:
-		m.running, m.runningAt, m.polling = msg.running, time.Now(), false
-		animate := m.animate()
-		tabs := m.syncTabs()
-		return m, tea.Batch(animate, tabs)
-
-	case tabsMsg:
-		cmd := m.applyTabs(msg)
-		return m, cmd
-
-	case frameMsg:
-		cmd := m.nextFrameOrStop()
-		return m, cmd
-
-	case refreshSessionsMsg:
-		if !m.experimental.ClaudeSessions {
-			return m, nil
-		}
-		return m, m.fetchSessions()
-
-	case sessionOpenedMsg:
-		m.notice, m.actionErr = msg.notice, msg.err
-		return m, afterOpening()
-
-	case sessionRemovedMsg:
-		switch {
-		case msg.err != nil:
-			m.actionErr = msg.err
-		case msg.closed != "":
-			m.notice = fmt.Sprintf("removed %q, stopped its claude session and closed its %s", msg.title, msg.closed)
-		case msg.lingering:
-			m.notice = fmt.Sprintf("removed %q and stopped its claude session, which has not exited yet, so its tab stays open", msg.title)
-		case msg.stopped:
-			m.notice = fmt.Sprintf("removed %q and stopped its claude session", msg.title)
-		default:
-			m.notice = fmt.Sprintf("removed %q", msg.title)
-		}
-		return m, afterOpening()
-
-	case checkoutMsg:
-		if msg.repo != m.sessionRepo {
-			// A lookup for a repo tab has since moved away from.
-			return m, nil
-		}
-		m.sessionDir, m.sessionFound = msg.dir, true
-		if m.sessionPending {
-			m.sessionPending = false
-			return m.startSession()
-		}
 		return m, nil
 
 	case suggestMsg:
@@ -692,6 +574,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.notice = ""
 		key := msg.String()
+		if next, cmd, ok := m.featureKey(key); ok {
+			return next, cmd
+		}
 		if cursor, ok := moveCursor(key, m.cur().cursor, len(m.cur().selectable), m.pageSize()); ok {
 			m.cur().cursor = cursor
 			m.copied = false
@@ -739,27 +624,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Tick(time.Millisecond*1500, func(t time.Time) tea.Msg {
 					return resetCopiedMsg{}
 				})
-			}
-			return m, nil
-
-		case "s":
-			m.copied, m.actionErr = false, nil
-			if m.experimental.ClaudeSessions {
-				return m.openSession()
-			}
-			return m, nil
-
-		case "n", "N":
-			m.copied, m.actionErr = false, nil
-			if m.experimental.ClaudeSessions {
-				return m.promptNewSession(key == "N")
-			}
-			return m, nil
-
-		case "d":
-			m.copied, m.actionErr = false, nil
-			if m.experimental.ClaudeSessions {
-				return m.confirmRemove()
 			}
 			return m, nil
 
@@ -907,11 +771,11 @@ func (m model) View() string {
 	case m.notice != "":
 		status = timestampStyle.Render(m.notice)
 	}
-	switch m.mode {
-	case modeNewSession:
-		status = itemStyle.Render(m.sessionPrompt() + m.sessionInput.View())
-	case modeConfirmRemove:
-		status = itemStyle.Render(m.removeQuestion())
+	featureStatus, keys, inFeature := m.featureFooter()
+	if inFeature {
+		status = featureStatus
+	} else {
+		keys = m.listKeys()
 	}
 	footer.WriteString("\n" + status)
 	timestamp := ""
@@ -922,40 +786,27 @@ func (m model) View() string {
 		timestamp = timestampStyle.Render(formatTimeAgo(v.lastUpdated))
 	}
 	footer.WriteString("\n" + timestamp)
-	keys := []string{"←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open"}
-	if m.experimental.ClaudeSessions {
-		// n starts a session for the repo, N one for the PR or stack.
-		keys = append(keys, "s", "claude", "n", "repo")
-		if pr, ok := m.selectedWork(); ok {
-			what := "pr"
-			if pr.Stack != nil {
-				what = "stack"
-			}
-			// The empty pair keeps r and c in a column of their own.
-			keys = append(keys, "N", what, "", "")
-		}
-	}
-	keys = append(keys, "r", "refresh", "c", "config")
-	if row, ok := m.selectedRow(); ok && row.session != nil {
-		// A session's row has no Slack line or page; it has its own keys.
-		// The empty pair keeps r and c in a column of their own.
-		keys = []string{"←/→", "switch", "↑/↓", "move", "s", "open", "n", "repo", "d", "remove", "", "", "r", "refresh", "c", "config"}
-	}
-	switch m.mode {
-	case modeNewSession:
-		keys = []string{"enter", "start", "esc", "cancel"}
-		if len(m.repos) > 1 && m.sessionWork == "" {
-			keys = append(keys, "tab", "next repo")
-		}
-	case modeConfirmRemove:
-		keys = []string{"y", "remove", "any other key", "keep"}
-	}
 	footer.WriteString("\n\n" + hints(keys...))
 	if line := m.usageLine(time.Now()); line != "" {
 		footer.WriteString("\n\n" + line)
 	}
 
 	return m.renderHeader() + "\n" + body + "\n" + footer.String()
+}
+
+// listKeys is the list's key legend: switching and moving, the selected
+// row's actions, which a feature can add to or, on a row it owns, replace,
+// and last refresh and config, which always end the legend in a column of
+// their own.
+func (m model) listKeys() []string {
+	keys := []string{"←/→", "switch", "↑/↓", "move"}
+	if own, ok := m.featureRowKeys(); ok {
+		keys = append(keys, own...)
+	} else {
+		keys = append(keys, "enter", "copy", "o", "open")
+		keys = append(keys, m.featureKeys()...)
+	}
+	return append(keys, "r", "refresh", "c", "config")
 }
 
 // windowHeight is how many list lines fit: the terminal height minus the
@@ -985,7 +836,7 @@ func (m model) renderLoading() string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(sectionStyle.Render(withDot(m.repoDot(repo), github.PR{Repo: repo}.ShortRepo())))
+		b.WriteString(sectionStyle.Render(m.repoHeading(repo, github.PR{Repo: repo}.ShortRepo())))
 		b.WriteString("\n")
 		b.WriteString(line)
 	}
@@ -1022,9 +873,9 @@ func (m model) renderRows() string {
 		case row.spacer:
 			lines[i] = ""
 		case row.heading != "" && selected:
-			lines[i] = selectedHeadingStyle.Render("➤ " + withDot(m.repoDot(row.repo), row.heading))
+			lines[i] = selectedHeadingStyle.Render("➤ " + m.repoHeading(row.repo, row.heading))
 		case row.heading != "":
-			lines[i] = sectionStyle.Render(withDot(m.repoDot(row.repo), row.heading))
+			lines[i] = sectionStyle.Render(m.repoHeading(row.repo, row.heading))
 		case row.empty:
 			lines[i] = emptyStyle.Render(m.emptyText(false))
 		case row.stack != nil:
@@ -1084,33 +935,22 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 	ti.CharLimit = 200
 	ti.Width = 40
 
-	si := textinput.New()
-	si.Placeholder = "name it, or leave empty"
-	si.CharLimit = 100
-	si.Width = 40
-
 	saved := slices.Clone(repos)
 	if firstRun {
 		saved = nil
 	}
 
 	m := model{
-		env:          e,
-		width:        80,
-		repos:        repos,
-		savedRepos:   saved,
-		currentRepo:  currentRepo,
-		input:        ti,
-		spinner:      sp,
-		firstRun:     firstRun,
-		sessionIndex: claude.NewIndex(),
-		sessionInput: si,
-		dirRepos:     newRepoCache(),
-	}
-	if !github.DemoMode {
-		// A list that cannot be read starts empty; the next session started
-		// writes a fresh one.
-		m.started, _ = config.LoadSessions()
+		env:         e,
+		width:       80,
+		repos:       repos,
+		savedRepos:  saved,
+		currentRepo: currentRepo,
+		input:       ti,
+		spinner:     sp,
+		firstRun:    firstRun,
+		sessions:    newSessionsState(),
+		tabColours:  tabColourState{dirRepos: newRepoCache()},
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).
@@ -1138,7 +978,7 @@ func Run(repos []string, currentRepo string, firstRun bool, experimental config.
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
 	if f, ok := final.(model); ok {
-		f.clearTabs()
+		f.quitting()
 	}
 	if err != nil {
 		return fmt.Errorf("error running program: %w", err)
