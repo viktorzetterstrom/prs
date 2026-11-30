@@ -28,7 +28,7 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 - `ui/`: the TUI.
   - `list.go`: the model, `Update` and `View`. `config.go`: the config screen. `row.go`: drawing a PR's row.
   - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, prs's own files, clipboard, browser). `demo.go`: the demo's env.
-  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions. `usage.go`: the Claude usage line.
+  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions, with a file per part: `sessionmarks.go`, `sessionopen.go` (`s`), `sessionnew.go` (`n`, `N`) and `sessionremove.go` (`d`). `usage.go`: the Claude usage line.
 
 ## Adding an experimental feature
 
