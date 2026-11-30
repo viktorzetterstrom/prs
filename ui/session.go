@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/claude"
 	"github.com/viktorzetterstrom/prs/config"
+	"github.com/viktorzetterstrom/prs/ghostty"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
@@ -267,19 +268,21 @@ func (m model) liveTag(l claude.Live, running bool) sessionTag {
 	return sessionTag{sessionMark, sessionSavedStyle}
 }
 
-// inGhostty reports whether prs runs in Ghostty, where s opens a session in
-// a tab of its own. Tests replace it.
-var inGhostty = func() bool { return os.Getenv("TERM_PROGRAM") == "ghostty" }
-
-// runAppleScript runs script with osascript and returns what it returned.
-// Tests replace it.
-var runAppleScript = func(script string) (string, error) {
-	out, err := exec.Command("osascript", "-e", script).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
+// terminal is the Ghostty app, which prs drives by tty; ghostty.App is the
+// real one.
+type terminal interface {
+	Focus(tty string) (bool, error)
+	Close(tty string) (ghostty.Closed, error)
+	NewTab(dir, command string) error
+	SetTitles(titles map[string]string, ours []string) error
 }
+
+// inGhostty reports whether prs runs in Ghostty, where s opens a session in
+// a tab of its own, and ghosttyApp drives Ghostty. Tests replace both.
+var (
+	inGhostty           = ghostty.Running
+	ghosttyApp terminal = ghostty.App{}
+)
 
 var sessionID = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 
@@ -355,11 +358,11 @@ func (m model) open(s prSession, what string) (tea.Model, tea.Cmd) {
 func openInGhostty(s prSession, what string) tea.Cmd {
 	return func() tea.Msg {
 		if s.running {
-			res, err := runAppleScript(focusScript(s.live.TTY))
+			found, err := ghosttyApp.Focus(s.live.TTY)
 			switch {
 			case err != nil:
 				return sessionOpenedMsg{err: fmt.Errorf("could not switch to the session's tab: %w", err)}
-			case res != "focused":
+			case !found:
 				return sessionOpenedMsg{notice: fmt.Sprintf("%s is open in %s, outside ghostty", what, s.live.TTY)}
 			}
 			return sessionOpenedMsg{}
@@ -374,7 +377,7 @@ func openInGhostty(s prSession, what string) tea.Cmd {
 // openTab opens a Ghostty tab in dir that runs command, and reports how it
 // went.
 func openTab(dir, command string) tea.Msg {
-	if _, err := runAppleScript(newTabScript(dir, command)); err != nil {
+	if err := ghosttyApp.NewTab(dir, command); err != nil {
 		return sessionOpenedMsg{err: fmt.Errorf("could not open a ghostty tab: %w", err)}
 	}
 	return sessionOpenedMsg{}
@@ -639,13 +642,12 @@ func (m model) updateConfirmRemove(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // sessionRemovedMsg reports a removal: whether the session was running and
-// was stopped, and what of its Ghostty terminal was closed: "tab", "split"
-// when other terminals stay in the tab, or "" for nothing. lingering says
+// was stopped, and what of its Ghostty terminal was closed. lingering says
 // Claude had not exited in time, so its terminal was left open.
 type sessionRemovedMsg struct {
 	title     string
 	stopped   bool
-	closed    string
+	closed    ghostty.Closed
 	lingering bool
 	err       error
 }
@@ -693,22 +695,19 @@ func stopSession(id, title string) tea.Cmd {
 // running program to ask about. It says what it closed, as
 // sessionRemovedMsg does, and whether Claude was still running when it gave
 // up waiting.
-func closeTerminal(l claude.Live, title string) (closed string, lingering bool, err error) {
+func closeTerminal(l claude.Live, title string) (closed ghostty.Closed, lingering bool, err error) {
 	deadline := time.Now().Add(exitWait)
 	for !processExited(l.PID) {
 		if time.Now().After(deadline) {
-			return "", true, nil
+			return ghostty.ClosedNothing, true, nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	res, err := runAppleScript(closeScript(l.TTY))
-	switch {
-	case err != nil:
-		return "", false, fmt.Errorf("removed %q and stopped it, but could not close its tab: %w", title, err)
-	case res == "tab" || res == "split":
-		return res, false, nil
+	closed, err = ghosttyApp.Close(l.TTY)
+	if err != nil {
+		return ghostty.ClosedNothing, false, fmt.Errorf("removed %q and stopped it, but could not close its tab: %w", title, err)
 	}
-	return "", false, nil
+	return closed, false, nil
 }
 
 // newSessionID makes a random version 4 UUID, which is what Claude Code
@@ -757,68 +756,6 @@ func renderSessionRow(title string, tag sessionTag, selected bool, layout rowLay
 // shellQuote quotes s as one word for the shell the new tab runs.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// appleString quotes s as an AppleScript string literal.
-func appleString(s string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
-}
-
-// focusScript brings the Ghostty terminal on tty to the front. It returns
-// "focused", or "missing" when no Ghostty terminal is on that tty.
-func focusScript(tty string) string {
-	return `tell application "Ghostty"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in terminals of t
-				if tty of s is ` + appleString(tty) + ` then
-					focus s
-					activate
-					return "focused"
-				end if
-			end repeat
-		end repeat
-	end repeat
-end tell
-return "missing"`
-}
-
-// closeScript closes the Ghostty terminal on tty. It returns "tab" when that
-// was its tab's only terminal, so the tab closed with it, "split" when other
-// terminals stay in the tab, and "missing" when no Ghostty terminal is on
-// that tty.
-func closeScript(tty string) string {
-	return `tell application "Ghostty"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in terminals of t
-				if tty of s is ` + appleString(tty) + ` then
-					set onlyOne to (count of terminals of t) is 1
-					close s
-					if onlyOne then return "tab"
-					return "split"
-				end if
-			end repeat
-		end repeat
-	end repeat
-end tell
-return "missing"`
-}
-
-// newTabScript opens a Ghostty tab in dir, in the front window or a new one
-// if there is none, and types command into its shell, so the shell is left
-// behind when the command exits.
-func newTabScript(dir, command string) string {
-	cfg := `{initial working directory:` + appleString(dir) +
-		`, initial input:` + appleString(command) + ` & linefeed}`
-	return `tell application "Ghostty"
-	if (count of windows) > 0 then
-		new tab in front window with configuration ` + cfg + `
-	else
-		new window with configuration ` + cfg + `
-	end if
-	activate
-end tell`
 }
 
 // shownLive reports whether the list on screen shows a running session, and

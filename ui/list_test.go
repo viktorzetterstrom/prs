@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -19,20 +18,6 @@ func newTestModel(t *testing.T, repos []string, currentRepo string) model {
 	stubClipboard(t, nil)
 	refuseGhostty(t)
 	return newModel(repos, currentRepo, false)
-}
-
-// refuseGhostty keeps a test out of the real Ghostty, which the tests may
-// well run in: the model thinks it runs elsewhere, and any AppleScript
-// fails the test. stubGhostty lets one in.
-func refuseGhostty(t *testing.T) {
-	t.Helper()
-	origIn, origRun := inGhostty, runAppleScript
-	t.Cleanup(func() { inGhostty, runAppleScript = origIn, origRun })
-	inGhostty = func() bool { return false }
-	runAppleScript = func(script string) (string, error) {
-		t.Errorf("unexpected AppleScript:\n%s", script)
-		return "", errors.New("no AppleScript in tests")
-	}
 }
 
 // stubClipboard replaces the clipboard for the rest of the test. Writes

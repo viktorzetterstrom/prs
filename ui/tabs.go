@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"sync"
 
@@ -222,7 +221,7 @@ func (m model) colouringTabs() bool {
 
 // syncTabs brings the Ghostty tabs of the running sessions in step with
 // their repos' colours, or, with tab colours turned off, gives them their
-// own titles back. It runs AppleScript only when a title changes, and on
+// own titles back. It asks Ghostty only when a title changes, and on
 // its first run, which also clears titles a prs that did not quit cleanly
 // left behind. One sync runs at a time; one asked for meanwhile runs when
 // it is done.
@@ -258,7 +257,7 @@ func (m *model) syncTabs() tea.Cmd {
 		if !first && maps.Equal(titles, applied) {
 			return tabsMsg{titles: titles}
 		}
-		_, err := runAppleScript(tabsScript(titles))
+		err := ghosttyApp.SetTitles(titles, tabPrefixes())
 		return tabsMsg{titles: titles, err: err}
 	}
 }
@@ -282,36 +281,18 @@ func (m *model) applyTabs(msg tabsMsg) tea.Cmd {
 // clearTabs gives the tabs prs coloured their own titles back, as it quits.
 func (m model) clearTabs() {
 	if len(m.tabTitles) > 0 || m.tabsSyncing {
-		_, _ = runAppleScript(tabsScript(nil))
+		_ = ghosttyApp.SetTitles(nil, tabPrefixes())
 	}
 }
 
-// tabsScript sets the title of each Ghostty terminal on a tty in titles,
-// and clears the one prs set on any other: a title override that starts
-// with one of tabColours' dots, which may also be left from a prs that did
+// tabPrefixes is how every title prs gives a tab starts: one of
+// tabColours' dots and a space. Ghostty clears a title that starts so when
+// prs no longer wants it, which also catches one left from a prs that did
 // not quit cleanly.
-func tabsScript(titles map[string]string) string {
-	var branches []string
-	for _, tty := range slices.Sorted(maps.Keys(titles)) {
-		branches = append(branches, "if y is "+appleString(tty)+" then\n"+
-			"\t\t\t\t\tset name override of s to "+appleString(titles[tty]))
+func tabPrefixes() []string {
+	prefixes := make([]string, len(tabColours))
+	for i, c := range tabColours {
+		prefixes[i] = c.dot + " "
 	}
-	var ours []string
-	for _, c := range tabColours {
-		ours = append(ours, "o starts with "+appleString(c.dot+" "))
-	}
-	branches = append(branches, "if "+strings.Join(ours, " or ")+" then\n"+
-		"\t\t\t\t\tset name override of s to \"\"")
-	return `tell application "Ghostty"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in terminals of t
-				set y to tty of s
-				set o to name override of s
-				` + strings.Join(branches, "\n\t\t\t\telse ") + `
-				end if
-			end repeat
-		end repeat
-	end repeat
-end tell`
+	return prefixes
 }

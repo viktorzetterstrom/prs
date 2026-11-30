@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,12 +39,12 @@ func runFor[T tea.Msg](cmd tea.Cmd) (T, bool) {
 
 // tabsModel is a model with tab colours on, in Ghostty, tracking a/one and
 // b/two, whose checkouts are /src/one and /src/two. /src/three is a
-// checkout of a repo that is not tracked. The AppleScripts the model runs
-// are recorded.
-func tabsModel(t *testing.T) (model, *[]string) {
+// checkout of a repo that is not tracked. It returns the fake Ghostty the
+// model talks to.
+func tabsModel(t *testing.T) (model, *fakeGhostty) {
 	t.Helper()
 	m := newTestModel(t, []string{"a/one", "b/two"}, "")
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	orig := checkoutOf
 	t.Cleanup(func() { checkoutOf = orig })
 	checkoutOf = func(d string) (string, string) {
@@ -60,7 +61,7 @@ func tabsModel(t *testing.T) (model, *[]string) {
 	}
 	m.experimental.TabColours = true
 	m.ensureColours()
-	return m, scripts
+	return m, g
 }
 
 // syncWith hands the model the sessions running, and lands the tab sync
@@ -192,7 +193,7 @@ func TestRepoHeadingsShowTheirColour(t *testing.T) {
 }
 
 func TestTabsOfSessionsInTrackedReposGetTheirRepoColour(t *testing.T) {
-	m, scripts := tabsModel(t)
+	m, g := tabsModel(t)
 	running := map[string]claude.Live{
 		"s1": {PID: 1, TTY: "/dev/ttys001", Dir: "/src/one", Name: "fix login", Busy: true},
 		"s2": {PID: 2, TTY: "/dev/ttys002", Dir: "/src/two"},
@@ -202,24 +203,15 @@ func TestTabsOfSessionsInTrackedReposGetTheirRepoColour(t *testing.T) {
 	m, msg, ok := syncWith(t, m, running)
 	want := map[string]string{"/dev/ttys001": "🔵 ◐ fix login", "/dev/ttys002": "🟢 ✳ Claude Code"}
 	if !ok || !maps.Equal(msg.titles, want) {
-		t.Fatalf("titles = %v, want %v", msg.titles, want)
+		t.Fatalf("titles = %v, want %v: sessions outside the tracked repos keep Claude's own", msg.titles, want)
 	}
-	if len(*scripts) != 1 {
-		t.Fatalf("want one AppleScript, got %d", len(*scripts))
-	}
-	script := (*scripts)[0]
-	for _, s := range []string{`if y is "/dev/ttys001" then`, `set name override of s to "🔵 ◐ fix login"`, `o starts with "🟤 "`} {
-		if !strings.Contains(script, s) {
-			t.Errorf("the script should have %q:\n%s", s, script)
-		}
-	}
-	if strings.Contains(script, "ttys003") || strings.Contains(script, "ttys004") {
-		t.Errorf("sessions outside the tracked repos keep Claude's own titles:\n%s", script)
+	if len(g.titles) != 1 || !maps.Equal(g.titles[0], want) || !slices.Equal(g.ours, tabPrefixes()) {
+		t.Fatalf("Ghostty should be given the titles, and told which are prs's: %+v", g)
 	}
 
 	m, _, _ = syncWith(t, m, running)
-	if len(*scripts) != 1 {
-		t.Error("titles that have not changed need no AppleScript")
+	if len(g.titles) != 1 {
+		t.Error("titles that have not changed need nothing from Ghostty")
 	}
 
 	done := maps.Clone(running)
@@ -227,8 +219,8 @@ func TestTabsOfSessionsInTrackedReposGetTheirRepoColour(t *testing.T) {
 	l.Busy = false
 	done["s1"] = l
 	m, _, _ = syncWith(t, m, done)
-	if len(*scripts) != 2 || !strings.Contains((*scripts)[1], `"🔵 ✳ fix login"`) {
-		t.Fatalf("once Claude is done, its tab should say so: %v", *scripts)
+	if len(g.titles) != 2 || g.titles[1]["/dev/ttys001"] != "🔵 ✳ fix login" {
+		t.Fatalf("once Claude is done, its tab should say so: %v", g.titles)
 	}
 
 	m, _ = send(m, key("c"))
@@ -237,8 +229,8 @@ func TestTabsOfSessionsInTrackedReposGetTheirRepoColour(t *testing.T) {
 	if !ok || len(msg.titles) != 0 {
 		t.Fatalf("turning tab colours off should give the tabs back: %v %v", ok, msg.titles)
 	}
-	if last := (*scripts)[len(*scripts)-1]; strings.Contains(last, "if y is") || !strings.Contains(last, `set name override of s to ""`) {
-		t.Errorf("the script should only clear the titles prs set:\n%s", last)
+	if last := g.titles[len(g.titles)-1]; len(last) != 0 || len(g.ours) == 0 {
+		t.Errorf("Ghostty should only clear the titles prs set: %v", last)
 	}
 	m, _ = send(m, msg)
 	if m.syncTabs() != nil {
@@ -247,10 +239,10 @@ func TestTabsOfSessionsInTrackedReposGetTheirRepoColour(t *testing.T) {
 }
 
 func TestTheFirstSyncClearsTitlesLeftBehind(t *testing.T) {
-	m, scripts := tabsModel(t)
+	m, g := tabsModel(t)
 	syncWith(t, m, map[string]claude.Live{})
-	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `set name override of s to ""`) {
-		t.Errorf("with no sessions, the first sync should still clear titles an earlier prs left: %v", *scripts)
+	if len(g.titles) != 1 || len(g.titles[0]) != 0 || len(g.ours) == 0 {
+		t.Errorf("with no sessions, the first sync should still clear titles an earlier prs left: %+v", g)
 	}
 }
 
@@ -270,8 +262,8 @@ func TestASyncAskedForWhileOneRunsFollowsIt(t *testing.T) {
 }
 
 func TestAFailedSyncIsShownAndTriedAgain(t *testing.T) {
-	m, _ := tabsModel(t)
-	runAppleScript = func(string) (string, error) { return "", errors.New("not allowed to send Apple events") }
+	m, g := tabsModel(t)
+	g.err = errors.New("not allowed to send Apple events")
 	running := map[string]claude.Live{"s1": {TTY: "/dev/ttys001", Dir: "/src/one"}}
 	m, _, _ = syncWith(t, m, running)
 	if m.actionErr == nil || !strings.Contains(m.actionErr.Error(), "could not colour the ghostty tabs") {
@@ -283,15 +275,15 @@ func TestAFailedSyncIsShownAndTriedAgain(t *testing.T) {
 }
 
 func TestQuittingGivesTheTabsTheirTitlesBack(t *testing.T) {
-	m, scripts := tabsModel(t)
+	m, g := tabsModel(t)
 	m.clearTabs()
-	if len(*scripts) != 0 {
+	if g.calls() != 0 {
 		t.Fatal("before any tab is coloured, quitting has nothing to give back")
 	}
 	m, _, _ = syncWith(t, m, map[string]claude.Live{"s1": {TTY: "/dev/ttys001", Dir: "/src/one"}})
 	m.clearTabs()
-	if last := (*scripts)[len(*scripts)-1]; len(*scripts) != 2 || strings.Contains(last, "if y is") {
-		t.Errorf("quitting should clear every title prs set: %v", *scripts)
+	if len(g.titles) != 2 || len(g.titles[1]) != 0 {
+		t.Errorf("quitting should clear every title prs set: %v", g.titles)
 	}
 }
 
@@ -310,7 +302,7 @@ func TestTabsAreLeftAloneOutsideGhostty(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	m.experimental.TabColours = true
 	m.ensureColours()
-	// refuseGhostty fails the test on any AppleScript.
+	// refuseGhostty fails the test on any call to Ghostty.
 	if _, _, ok := syncWith(t, m, map[string]claude.Live{"s1": {TTY: "/dev/ttys001", Dir: "/src/one"}}); ok {
 		t.Error("outside Ghostty there are no tabs to colour")
 	}

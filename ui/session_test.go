@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/claude"
 	"github.com/viktorzetterstrom/prs/config"
+	"github.com/viktorzetterstrom/prs/ghostty"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
@@ -48,21 +49,6 @@ func sessionModel(t *testing.T) model {
 			},
 		})
 	return m
-}
-
-// stubGhostty makes the model think it runs in Ghostty or not, and records
-// the AppleScripts it runs, which return result.
-func stubGhostty(t *testing.T, in bool, result string) *[]string {
-	t.Helper()
-	origIn, origRun := inGhostty, runAppleScript
-	t.Cleanup(func() { inGhostty, runAppleScript = origIn, origRun })
-	var scripts []string
-	inGhostty = func() bool { return in }
-	runAppleScript = func(s string) (string, error) {
-		scripts = append(scripts, s)
-		return result, nil
-	}
-	return &scripts
 }
 
 func lineWith(t *testing.T, view, text string) string {
@@ -256,9 +242,9 @@ func TestRunningIsPolledWhileASessionRuns(t *testing.T) {
 
 func TestSWithoutASessionSaysSo(t *testing.T) {
 	m := sessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, _ = send(m, key("end"), key("s"))
-	if !strings.Contains(m.View(), "no claude session for #4") || len(*scripts) != 0 {
+	if !strings.Contains(m.View(), "no claude session for #4") || g.calls() != 0 {
 		t.Fatalf("s on a PR without a session should only say so:\n%s", m.View())
 	}
 	m, _ = send(m, key("up"))
@@ -269,14 +255,15 @@ func TestSWithoutASessionSaysSo(t *testing.T) {
 
 func TestSInGhosttySwitchesToARunningSessionsTab(t *testing.T) {
 	m := sessionModel(t)
-	scripts := stubGhostty(t, true, "focused")
+	g := stubGhostty(t, true)
+	g.found = true
 	m, cmd := send(m, key("s"))
 	if cmd == nil {
 		t.Fatal("s should run a command")
 	}
 	msg := cmd()
-	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `if tty of s is "/dev/ttys010"`) {
-		t.Fatalf("s should focus the terminal on the session's tty: %v", *scripts)
+	if g.calls() != 1 || !slices.Equal(g.focused, []string{"/dev/ttys010"}) {
+		t.Fatalf("s should focus the terminal on the session's tty: %+v", g)
 	}
 	m, _ = send(m, msg)
 	if m.actionErr != nil || m.notice != "" {
@@ -286,7 +273,7 @@ func TestSInGhosttySwitchesToARunningSessionsTab(t *testing.T) {
 
 func TestSInGhosttyNoticesASessionOutsideGhostty(t *testing.T) {
 	m := sessionModel(t)
-	stubGhostty(t, true, "missing")
+	stubGhostty(t, true)
 	m, cmd := send(m, key("down"), key("s"))
 	m, _ = send(m, cmd())
 	if !strings.Contains(m.notice, "#2's claude session is open in /dev/ttys020, outside ghostty") {
@@ -296,33 +283,27 @@ func TestSInGhosttyNoticesASessionOutsideGhostty(t *testing.T) {
 
 func TestSInGhosttyOpensATabForASavedSession(t *testing.T) {
 	m := sessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	cmd()
-	if len(*scripts) != 1 {
-		t.Fatalf("expected one script, got %v", *scripts)
-	}
-	s := (*scripts)[0]
 	dir := m.links[claude.Key("a/one", 3)][0].Dir
-	for _, want := range []string{`initial working directory:"` + dir + `"`, `initial input:"claude --resume ` + savedID + `" & linefeed`, "new tab in front window"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("new-tab script lacks %q:\n%s", want, s)
-		}
+	if want := []string{dir + ": claude --resume " + savedID}; g.calls() != 1 || !slices.Equal(g.tabs, want) {
+		t.Fatalf("s should open a tab that resumes the session in its folder: got %v, want %v", g.tabs, want)
 	}
 }
 
 func TestSOutsideGhosttyLeavesARunningSessionAlone(t *testing.T) {
 	m := sessionModel(t)
-	scripts := stubGhostty(t, false, "")
+	g := stubGhostty(t, false)
 	m, cmd := send(m, key("s"))
-	if cmd != nil || len(*scripts) != 0 || !strings.Contains(m.notice, "#1's claude session is already open in /dev/ttys010") {
+	if cmd != nil || g.calls() != 0 || !strings.Contains(m.notice, "#1's claude session is already open in /dev/ttys010") {
 		t.Fatalf("a session running elsewhere must not be opened twice: notice=%q cmd=%v", m.notice, cmd != nil)
 	}
 }
 
 func TestSOutsideGhosttyResumesASavedSessionHere(t *testing.T) {
 	m := sessionModel(t)
-	stubGhostty(t, false, "")
+	stubGhostty(t, false)
 	m, cmd := send(m, key("down"), key("down"), key("s"))
 	if cmd == nil || m.notice != "" || m.actionErr != nil {
 		t.Fatalf("s should hand the terminal to claude: cmd=%v notice=%q err=%v", cmd != nil, m.notice, m.actionErr)
@@ -454,7 +435,7 @@ func TestShiftNOnAHeadingOnlyExplainsItself(t *testing.T) {
 
 func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, _ = send(m, key("end"), key("N"))
 	m, _ = lookUp(m)
 	if m.sessionRepo != "a/two" || !strings.Contains(m.View(), "new claude session for #2 in /work/two:") {
@@ -468,7 +449,7 @@ func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 	}
 	m, cmd := send(m, key("enter"))
 	cmd()
-	if len(*scripts) != 1 || len(m.started) != 1 || !slices.Equal(m.started[0].PRs, []int{2}) {
+	if len(g.tabs) != 1 || len(m.started) != 1 || !slices.Equal(m.started[0].PRs, []int{2}) {
 		t.Fatalf("the session should start, remembered as #2's: %+v", m.started)
 	}
 	if saved, _ := config.LoadSessions(); len(saved) != 1 || !slices.Equal(saved[0].PRs, []int{2}) {
@@ -491,7 +472,7 @@ func TestShiftNOnAPRStartsAFreshSessionForIt(t *testing.T) {
 
 func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 	m := newSessionModel(t)
-	stubGhostty(t, true, "")
+	stubGhostty(t, true)
 	// #2's old session ran in a checkout of its own.
 	checkoutOf = func(d string) (string, string) {
 		switch d {
@@ -519,7 +500,7 @@ func TestFreshSessionReplacesAStaleOne(t *testing.T) {
 func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	m.experimental.ClaudeSessions, m.experimental.Stacks = true, true
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	dir := t.TempDir()
 	// Claude opened the top layer in this session, and the bottom one in an
 	// older one.
@@ -540,15 +521,15 @@ func TestAStackHasOneSessionOnItsHeader(t *testing.T) {
 	}
 	// s on the header, or on either layer, opens the newest session.
 	for _, keys := range [][]string{{}, {"down"}, {"down", "down"}} {
-		*scripts = nil
+		g.tabs = nil
 		mm := m
 		for _, k := range keys {
 			mm, _ = send(mm, key(k))
 		}
 		_, cmd := send(mm, key("s"))
 		cmd()
-		if len(*scripts) != 1 || !strings.Contains((*scripts)[0], "claude --resume "+savedID) {
-			t.Fatalf("s after %v should open the stack's newest session: %v", keys, *scripts)
+		if len(g.tabs) != 1 || !strings.HasSuffix(g.tabs[0], "claude --resume "+savedID) {
+			t.Fatalf("s after %v should open the stack's newest session: %v", keys, g.tabs)
 		}
 	}
 	// N on a layer starts a fresh session for the whole stack.
@@ -588,7 +569,7 @@ func TestSessionsForDoneWorkAreForgotten(t *testing.T) {
 
 func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, _ = send(m, key("down"), key("down"), key("n"))
 	m, _ = lookUp(m)
 	m = typeIn(m, "it's NOTO-1")
@@ -597,18 +578,12 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 		t.Fatal("enter should close the prompt and start the session")
 	}
 	cmd()
-	if len(*scripts) != 1 {
-		t.Fatalf("expected one script, got %v", *scripts)
-	}
-	s := (*scripts)[0]
 	if len(m.started) != 1 {
 		t.Fatalf("the new session should be remembered: %+v", m.started)
 	}
 	id := m.started[0].ID
-	for _, want := range []string{`initial working directory:"/work/two"`, `claude --session-id ` + id + ` --name 'it'\\''s NOTO-1'`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("new-tab script lacks %q:\n%s", want, s)
-		}
+	if want := []string{"/work/two: claude --session-id " + id + ` --name 'it'\''s NOTO-1'`}; !slices.Equal(g.tabs, want) {
+		t.Errorf("n should open a tab in the checkout that starts the session: got %v, want %v", g.tabs, want)
 	}
 	if !sessionID.MatchString(id) {
 		t.Errorf("session id %q is not a UUID", id)
@@ -627,10 +602,10 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 
 func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, _ = send(m, key("end"), key("n"))
 	m, cmd := send(m, key("enter"))
-	if cmd != nil || len(*scripts) != 0 || !m.sessionPending {
+	if cmd != nil || g.calls() != 0 || !m.sessionPending {
 		t.Fatal("enter before the lookup is done should wait for it")
 	}
 	m, cmd = lookUp(m)
@@ -638,25 +613,25 @@ func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 		t.Fatal("the session should start as soon as its folder is found")
 	}
 	cmd()
-	if len(*scripts) != 1 || len(m.started) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude --session-id `+m.started[0].ID+`" & linefeed`) {
-		t.Fatalf("expected an unnamed session to start with only its id: %v", *scripts)
+	if len(m.started) != 1 || !slices.Equal(g.tabs, []string{"/work/two: claude --session-id " + m.started[0].ID}) {
+		t.Fatalf("expected an unnamed session to start with only its id: %v", g.tabs)
 	}
 }
 
 func TestNSaysSoWhenThereIsNoCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	m, _ = send(m, key("n"))
 	m, _ = lookUp(m)
 	m, cmd := send(m, key("enter"))
-	if cmd != nil || len(*scripts) != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
+	if cmd != nil || g.calls() != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
 		t.Fatalf("no checkout should only say so:\n%s", m.View())
 	}
 }
 
 func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 	m := newSessionModel(t)
-	scripts := stubGhostty(t, true, "")
+	g := stubGhostty(t, true)
 	checkoutOf = func(d string) (string, string) {
 		switch d {
 		case "/work/two":
@@ -673,14 +648,14 @@ func TestNFindsARepoClonedBesideAKnownCheckout(t *testing.T) {
 		t.Fatal("a/one beside /work/two should be found")
 	}
 	cmd()
-	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial working directory:"/work/one"`) {
-		t.Fatalf("the session should start in /work/one: %v", *scripts)
+	if len(g.tabs) != 1 || !strings.HasPrefix(g.tabs[0], "/work/one: ") {
+		t.Fatalf("the session should start in /work/one: %v", g.tabs)
 	}
 }
 
 func TestNOutsideGhosttyRunsClaudeHere(t *testing.T) {
 	m := newSessionModel(t)
-	stubGhostty(t, false, "")
+	stubGhostty(t, false)
 	m, _ = send(m, key("end"), key("n"))
 	m, _ = lookUp(m)
 	if _, cmd := send(m, key("enter")); cmd == nil {
@@ -777,7 +752,8 @@ func TestStartedSessionRowGoesOnceItHasAPR(t *testing.T) {
 
 func TestSOnAStartedSessionRowOpensIt(t *testing.T) {
 	m, s := withStarted(t)
-	scripts := stubGhostty(t, true, "focused")
+	g := stubGhostty(t, true)
+	g.found = true
 	// Rows: 0 heading one, 1 #1, 2 heading two, 3 the session, 4 #2.
 	m, _ = send(m, key("down"), key("down"), key("down"))
 	if row, _ := m.selectedRow(); row.session == nil {
@@ -788,15 +764,15 @@ func TestSOnAStartedSessionRowOpensIt(t *testing.T) {
 	}
 	_, cmd := send(m, key("s"))
 	cmd()
-	if len(*scripts) != 1 || !strings.Contains((*scripts)[0], `initial input:"claude --resume `+s.ID+`"`) || !strings.Contains((*scripts)[0], `initial working directory:"`+s.Dir+`"`) {
-		t.Fatalf("s should resume the session in its folder: %v", *scripts)
+	if !slices.Equal(g.tabs, []string{s.Dir + ": claude --resume " + s.ID}) {
+		t.Fatalf("s should resume the session in its folder: %v", g.tabs)
 	}
 
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 1, TTY: "/dev/ttys030"}}})
 	_, cmd = send(m, key("s"))
 	cmd()
-	if len(*scripts) != 2 || !strings.Contains((*scripts)[1], `"/dev/ttys030"`) {
-		t.Fatalf("s on a running session should go to its tab: %v", *scripts)
+	if g.calls() != 2 || !slices.Equal(g.focused, []string{"/dev/ttys030"}) {
+		t.Fatalf("s on a running session should go to its tab: %+v", g)
 	}
 }
 
@@ -823,7 +799,8 @@ func stubStopping(t *testing.T, running map[string]claude.Live) *[]int {
 
 func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
 	m, s := withStarted(t)
-	scripts := stubGhostty(t, true, "tab")
+	g := stubGhostty(t, true)
+	g.closes = ghostty.ClosedTab
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
 	stopped := stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
@@ -832,8 +809,8 @@ func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
 	}
 	m, cmd := send(m, key("y"))
 	m, _ = send(m, cmd())
-	if len(*stopped) != 1 || len(*scripts) != 1 || !strings.Contains((*scripts)[0], `if tty of s is "/dev/ttys040" then`) || !strings.Contains((*scripts)[0], "close s") {
-		t.Fatalf("Claude should be stopped, then its terminal closed: stopped=%v scripts=%v", *stopped, *scripts)
+	if len(*stopped) != 1 || g.calls() != 1 || !slices.Equal(g.closed, []string{"/dev/ttys040"}) {
+		t.Fatalf("Claude should be stopped, then its terminal closed: stopped=%v ghostty=%+v", *stopped, g)
 	}
 	if !strings.Contains(m.View(), `removed "new session", stopped its claude session and closed its tab`) {
 		t.Fatalf("the footer should say so:\n%s", m.View())
@@ -842,7 +819,8 @@ func TestDInGhosttyClosesTheTabOnceClaudeHasExited(t *testing.T) {
 
 func TestDLeavesTheTabWhileClaudeHasNotExited(t *testing.T) {
 	m, s := withStarted(t)
-	scripts := stubGhostty(t, true, "tab")
+	g := stubGhostty(t, true)
+	g.closes = ghostty.ClosedTab
 	m, _ = send(m, sessionsMsg{running: map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}}})
 	stubStopping(t, map[string]claude.Live{s.ID: {PID: 4242, TTY: "/dev/ttys040"}})
 	processExited = func(int) bool { return false }
@@ -852,8 +830,8 @@ func TestDLeavesTheTabWhileClaudeHasNotExited(t *testing.T) {
 	m, _ = send(m, key("down"), key("down"), key("down"), key("d"))
 	m, cmd := send(m, key("y"))
 	m, _ = send(m, cmd())
-	if len(*scripts) != 0 {
-		t.Fatalf("a terminal Claude still runs in should be left alone, so Ghostty never asks about it: %v", *scripts)
+	if g.calls() != 0 {
+		t.Fatalf("a terminal Claude still runs in should be left alone, so Ghostty never asks about it: %+v", g)
 	}
 	if !strings.Contains(m.View(), "has not exited yet, so its tab stays open") {
 		t.Fatalf("the footer should say why the tab stayed:\n%s", m.View())
@@ -934,11 +912,5 @@ func TestTildePath(t *testing.T) {
 func TestShellQuote(t *testing.T) {
 	if got := shellQuote(`it's "x"`); got != `'it'\''s "x"'` {
 		t.Fatalf("shellQuote = %s", got)
-	}
-}
-
-func TestAppleStringEscapes(t *testing.T) {
-	if got := appleString(`a "b" \c`); got != `"a \"b\" \\c"` {
-		t.Fatalf("appleString = %s", got)
 	}
 }
