@@ -745,7 +745,8 @@ func (m model) View() string {
 		body = m.renderLoading()
 	case v.err != nil && !v.loaded:
 		body = errorStyle.Render(fmt.Sprintf("⚠ could not load prs:\n%v", indent(v.err.Error(), 2)))
-	case len(v.prs) == 0:
+	case len(v.prs) == 0 && !slices.ContainsFunc(v.rows, func(r listRow) bool { return r.session != nil }):
+		// A session started with n still shows when there are no PRs.
 		body = itemStyle.Render(m.emptyText(true))
 	default:
 		body = m.renderRows()

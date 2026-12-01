@@ -181,6 +181,20 @@ func TestNStartsANamedSessionInTheReposCheckout(t *testing.T) {
 	}
 }
 
+func TestSessionsForNewWorkShowWithNoPRs(t *testing.T) {
+	m := newTestModel(t, []string{"a/one"}, "")
+	m.experimental.ClaudeSessions = true
+	m, _ = send(m, refreshMsg{})
+	if !strings.Contains(m.View(), "no open pull requests.") {
+		t.Fatalf("with nothing to list the list should say so:\n%s", m.View())
+	}
+	m.sessions.started = []config.Session{{ID: savedID, Repo: "a/one", Name: "fix login", Dir: "/work/one", Started: time.Now()}}
+	m.syncList()
+	if v := ansi.Strip(m.View()); !strings.Contains(v, "➤ fix login") || strings.Contains(v, "no open pull requests") {
+		t.Fatalf("a session for new work should show, and be selected, with no PRs open:\n%s", v)
+	}
+}
+
 func TestNStartsOnceTheFolderIsFoundWhenEnterComesFirst(t *testing.T) {
 	m := newSessionModel(t)
 	g := useGhostty(&m)
