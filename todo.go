@@ -14,11 +14,11 @@ import (
 )
 
 // runTodo handles `prs todo`, which lists the todos still to do, and `prs
-// todo add [--repo OWNER/REPO] TEXT…`, which notes one, so a todo can be
-// noted from a script or by Claude in the middle of other work. Todos are
-// experimental, so both refuse until the user has turned them on in prs.
-// currentRepo is the repo of the current directory, which add notes the
-// todo in unless --repo says otherwise.
+// todo add [--repo OWNER/REPO | --no-repo] TEXT…`, which notes one, so a
+// todo can be noted from a script or by Claude in the middle of other
+// work. Todos are experimental, so both refuse until the user has turned
+// them on in prs. currentRepo is the repo of the current directory, which
+// add notes the todo in unless a flag says otherwise.
 func runTodo(args []string, stdout, stderr io.Writer, currentRepo func() string, demo bool) error {
 	if len(args) > 0 && args[0] != "add" {
 		return usageError(fmt.Sprintf("unknown todo command %q (want add)", args[0]))
@@ -40,7 +40,8 @@ func runTodo(args []string, stdout, stderr io.Writer, currentRepo func() string,
 }
 
 // listTodos prints the todos still to do, one per line, as OWNER/REPO and
-// the todo's text separated by a tab, in the order they were noted.
+// the todo's text separated by a tab, in the order they were noted. A
+// todo in no repo has nothing before the tab.
 func listTodos(stdout, stderr io.Writer) error {
 	todos, err := config.LoadTodos()
 	if err != nil {
@@ -59,14 +60,16 @@ func listTodos(stdout, stderr io.Writer) error {
 	return nil
 }
 
-// addTodo notes a todo in the repo --repo names, or else in currentRepo's.
-// The repo must be one of tracked, as prs shows no other repo's todos,
-// unless none is tracked, when prs falls back to the current directory's
-// repo, so any may come to be shown.
+// addTodo notes a todo in the repo --repo names, in none with --no-repo,
+// or else in currentRepo's, or none outside a checkout. A todo's repo is
+// where s in prs starts it as a Claude session, so it must be one of
+// tracked, which s can find, unless none is tracked, when prs falls back
+// to the current directory's repo, so any may be.
 func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func() string) error {
 	fs := flag.NewFlagSet("prs todo add", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	repoFlag := fs.String("repo", "", "the repo the todo is in, as OWNER/REPO (default the current directory's)")
+	noRepo := fs.Bool("no-repo", false, "note the todo in no repo")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -74,22 +77,22 @@ func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func(
 		return usageError(err.Error())
 	}
 	text := strings.Join(strings.Fields(strings.Join(fs.Args(), " ")), " ")
-	if text == "" {
-		return usageError("prs todo add needs the todo's text")
-	}
 	repo := *repoFlag
-	if repo == "" {
-		if repo = currentRepo(); repo == "" {
-			return usageError("not in a checkout of a github repo; say which repo with --repo OWNER/REPO")
-		}
+	switch {
+	case text == "":
+		return usageError("prs todo add needs the todo's text")
+	case *noRepo && repo != "":
+		return usageError("--repo and --no-repo say different things")
+	case repo == "" && !*noRepo:
+		repo = currentRepo()
 	}
-	if !github.ValidRepo(repo) {
+	if repo != "" && !github.ValidRepo(repo) {
 		return usageError(fmt.Sprintf("expected OWNER/REPO, got %q", repo))
 	}
-	if len(tracked) > 0 {
+	if repo != "" && len(tracked) > 0 {
 		i := slices.IndexFunc(tracked, func(r string) bool { return strings.EqualFold(r, repo) })
 		if i < 0 {
-			return fmt.Errorf("%s is not tracked, so prs would not show the todo; track it with `prs repos add %s`", repo, repo)
+			return fmt.Errorf("%s is not tracked, so prs could not start the todo in it; track it with `prs repos add %s`, or note it with --no-repo", repo, repo)
 		}
 		repo = tracked[i]
 	}
@@ -105,6 +108,10 @@ func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func(
 	if err := config.SaveTodos(append(todos, t)); err != nil {
 		return fmt.Errorf("could not save the todos: %w", err)
 	}
-	fmt.Fprintf(stdout, "added to %s: %s\n", repo, text)
+	if repo == "" {
+		fmt.Fprintf(stdout, "added: %s\n", text)
+	} else {
+		fmt.Fprintf(stdout, "added to %s: %s\n", repo, text)
+	}
 	return nil
 }

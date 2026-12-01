@@ -139,13 +139,15 @@ func (f *demoTodoFile) save(todos []config.Todo) error {
 	return nil
 }
 
-// demoTodos is one todo in each state: noted days ago, noted today, done
-// today, and done earlier in the week, which only the history tab lists.
+// demoTodos is one todo in each state: noted days ago, noted today, in no
+// repo, done today, and done earlier in the week, which only the history
+// tab lists.
 func demoTodos(now time.Time) []config.Todo {
 	day := 24 * time.Hour
 	return []config.Todo{
 		{ID: "demo0001", Repo: github.DemoRepos[0], Text: "raise the webhook retry limit once #156 merges", Added: now.Add(-3 * day)},
 		{ID: "demo0002", Repo: github.DemoRepos[1], Text: "answer the question on the config schema", Added: now.Add(-2 * time.Hour)},
+		{ID: "demo0005", Text: "reply to the team about the on-call rota", Added: now.Add(-day)},
 		{ID: "demo0003", Repo: github.DemoRepos[0], Text: "rotate the staging api key", Added: now.Add(-day), Done: now.Add(-time.Hour)},
 		{ID: "demo0004", Repo: github.DemoRepos[1], Text: "write up the retry design", Added: now.Add(-5 * day), Done: now.Add(-2 * day)},
 	}

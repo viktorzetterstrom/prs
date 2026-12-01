@@ -10,14 +10,16 @@ import (
 	"time"
 )
 
-// Todo is something to do in a repo, noted in prs with t or `prs todo
-// add`. It is listed in its repo until it is done, or until it is started
-// as a Claude session, which takes its place.
+// Todo is something to do, in a repo or in none, noted in prs with t or
+// `prs todo add`. It is listed until it is done, or until it is started as
+// a Claude session, which takes its place.
 type Todo struct {
 	// ID tells todos apart, so prs and `prs todo add` can both change the
 	// file without mixing them up.
-	ID   string `json:"id"`
-	Repo string `json:"repo"`
+	ID string `json:"id"`
+	// Repo is the OWNER/REPO the todo is in, where a Claude session for it
+	// starts, or "" for none.
+	Repo string `json:"repo,omitempty"`
 	Text string `json:"text"`
 	// Added is when it was noted, and Done when it was ticked off, or the
 	// zero time while it is still to do.
@@ -25,8 +27,8 @@ type Todo struct {
 	Done  time.Time `json:"done,omitzero"`
 }
 
-// NewTodo is a todo with text in repo, noted at now, with an ID of its
-// own.
+// NewTodo is a todo with text in repo, or in none when it is "", noted at
+// now, with an ID of its own.
 func NewTodo(repo, text string, now time.Time) (Todo, error) {
 	var b [4]byte
 	if _, err := rand.Read(b[:]); err != nil {

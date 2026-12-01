@@ -24,8 +24,8 @@ Usage:
   prs repos add OWNER/REPO…  start tracking repos
   prs repos rm OWNER/REPO…   stop tracking repos
   prs todo                   list the todos still to do (experimental)
-  prs todo add TEXT…         note a todo in the current directory's repo;
-                             --repo OWNER/REPO, before the text, picks another
+  prs todo add TEXT…         note a todo in the current directory's repo; before
+                             the text, --repo OWNER/REPO picks another, --no-repo none
   prs skill                  print a Claude Code skill that teaches an agent to use prs
   prs skill install          install that skill as ~/.claude/skills/prs/SKILL.md
   prs statusline install     have Claude Code report its usage limits to prs, as its status line

@@ -106,33 +106,35 @@ func TestNoReposShowsHint(t *testing.T) {
 	}
 }
 
-func TestKeyLegendStacksKeysInColumns(t *testing.T) {
-	legend := func(pairs ...string) string {
-		lines := strings.Split(ansi.Strip(hints(pairs...)), "\n")
+func TestKeyLegendHasARowLineAndAGlobalLine(t *testing.T) {
+	strip := func(s string) string {
+		lines := strings.Split(ansi.Strip(s), "\n")
 		for i, l := range lines {
 			lines[i] = strings.TrimRight(l, " ")
 		}
 		return strings.Join(lines, "\n")
 	}
-	got := legend("←/→", "switch", "↑/↓", "move", "enter", "copy", "o", "open", "r", "refresh")
-	want := "    ←/→ switch   enter copy   r refresh\n" +
-		"    ↑/↓ move     o open"
+	got := strip(legend([]string{"enter", "copy", "o", "open"}, []string{"←/→", "switch", "r", "refresh"}))
+	want := "    enter copy   o open\n" +
+		"    ←/→ switch   r refresh"
 	if got != want {
-		t.Errorf("keys should read down, then across:\n%s\nwant:\n%s", got, want)
+		t.Errorf("the row's keys should be on one line, and the global ones below:\n%s\nwant:\n%s", got, want)
 	}
-	// An empty pair leaves a gap, so the next group starts a column, and a
-	// short legend still takes every row.
-	got = legend("s", "open", "", "", "r", "refresh")
-	if want := "    s open   r refresh\n"; got != want {
-		t.Errorf("a gap should push r to the next column:\n%q", got)
+	// Either line may be empty, and the legend still takes every line.
+	if got := strip(legend(nil, []string{"r", "refresh"})); got != "\n    r refresh" {
+		t.Errorf("a row with no keys should leave its line empty: %q", got)
 	}
-	if n := strings.Count(hints("y", "remove"), "\n") + 1; n != hintRows {
+	if n := strings.Count(legend([]string{"y", "remove"}, nil), "\n") + 1; n != hintRows {
 		t.Errorf("a one-key legend should still take %d lines, took %d", hintRows, n)
 	}
 }
 
 func TestListShowsKeyHints(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
+	if v := ansi.Strip(m.View()); strings.Contains(v, "copy") || !strings.Contains(v, "switch") || !strings.Contains(v, "config") {
+		t.Errorf("before there is a row only the keys that work anywhere should show:\n%s", v)
+	}
+	m, _ = send(m, refreshMsg{prs: []github.PR{{Number: 1, Title: "One", Repo: "a/one", State: "OPEN"}}})
 	v := m.View()
 	for _, want := range []string{"switch", "copy", "open", "refresh", "config"} {
 		if !strings.Contains(v, want) {

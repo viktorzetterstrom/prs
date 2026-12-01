@@ -60,36 +60,36 @@ func (m model) featureModeKey(msg tea.KeyMsg) (next tea.Model, cmd tea.Cmd, ok b
 	return next, cmd, true
 }
 
-// featureKeys is what features add to the list's key legend, after the
-// selected row's own actions: Claude sessions' keys, then t.
-func (m model) featureKeys() []string {
-	var keys []string
-	if m.experimental.ClaudeSessions {
-		keys = append(keys, m.sessionKeys()...)
+// featureRowKeys is what features add to the first line of the key
+// legend, after a PR's or a stack's own actions: s and N, with Claude
+// sessions on.
+func (m model) featureRowKeys() []string {
+	if !m.experimental.ClaudeSessions {
+		return nil
 	}
+	return m.sessionKeys()
+}
+
+// featureOwnedRowKeys is the first line of the key legend when a feature
+// owns the selected row, in place of a PR's actions: a todo's or the todo
+// section heading's, or a session's started with n. ok says one does.
+func (m model) featureOwnedRowKeys() (keys []string, ok bool) {
+	if keys, ok = m.todoRowKeys(); ok {
+		return keys, ok
+	}
+	return m.sessionRowKeys()
+}
+
+// featureGlobalKeys is what features add to the second line of the key
+// legend, the keys that work anywhere: t, with todos on, and n, with
+// Claude sessions on.
+func (m model) featureGlobalKeys() []string {
+	var keys []string
 	if m.experimental.Todos {
 		keys = append(keys, m.todoKeys()...)
 	}
-	return endColumn(keys)
-}
-
-// featureRowKeys is the selected row's actions when a feature owns the
-// row, in place of the PR's: a todo's, or a session's started with n,
-// followed by t. ok says one does.
-func (m model) featureRowKeys() (keys []string, ok bool) {
-	if keys, ok = m.todoRowKeys(); !ok {
-		if keys, ok = m.sessionRowKeys(); ok && m.experimental.Todos {
-			keys = append(keys, m.todoKeys()...)
-		}
-	}
-	return endColumn(keys), ok
-}
-
-// endColumn fills out the last column of the legend keys make, so r and c,
-// which follow, start a column of their own.
-func endColumn(keys []string) []string {
-	if len(keys)%(2*hintRows) != 0 {
-		keys = append(keys, "", "")
+	if m.experimental.ClaudeSessions {
+		keys = append(keys, m.sessionGlobalKeys()...)
 	}
 	return keys
 }
@@ -105,9 +105,9 @@ func (m model) featureFooter() (status string, keys []string, ok bool) {
 }
 
 // featureRows is what features change about the list's rows on tab t
-// (see syncOptions): with Claude sessions or todos on, repo headings can
-// be selected; the open tab lists the sessions started with n, and with
-// todos on, each tab lists its todos.
+// (see syncOptions): with Claude sessions or todos on, headings can be
+// selected; the open tab lists the sessions started with n, and with
+// todos on, each tab starts with its todos.
 func (m model) featureRows(t tab) syncOptions {
 	var opts syncOptions
 	if m.experimental.ClaudeSessions {
@@ -115,7 +115,7 @@ func (m model) featureRows(t tab) syncOptions {
 	}
 	if m.experimental.Todos {
 		opts.headings = true
-		opts.todos = m.todoRows(t)
+		opts.todos = m.todoSection(t)
 	}
 	return opts
 }

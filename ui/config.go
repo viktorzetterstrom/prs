@@ -339,13 +339,13 @@ func (m model) viewConfig() string {
 			b.WriteString(errorStyle.Render(fmt.Sprintf("⚠ %v", m.cfgErr)))
 			b.WriteString("\n")
 		}
-		b.WriteString(hints("enter", "add", "esc", "cancel"))
+		b.WriteString(legend([]string{"enter", "add", "esc", "cancel"}, nil))
 	} else {
 		if m.cfgErr != nil {
 			b.WriteString(errorStyle.Render(fmt.Sprintf("⚠ could not save config: %v", m.cfgErr)))
 			b.WriteString("\n")
 		}
-		b.WriteString(hints("↑/↓", "move", "space", "toggle", "a", "add by name", "enter", "done"))
+		b.WriteString(legend([]string{"space", "toggle"}, []string{"↑/↓", "move", "a", "add by name", "enter", "done"}))
 	}
 	return b.String()
 }

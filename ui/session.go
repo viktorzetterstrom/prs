@@ -168,19 +168,24 @@ func (m model) sessionKey(key string) (tea.Model, tea.Cmd, bool) {
 	return next, cmd, true
 }
 
-// sessionKeys is the feature's keys in the list's legend: s opens the
-// session, n starts one for the repo, and, on a PR or a stack, N starts a
-// fresh one for it.
+// sessionKeys is the feature's keys among a PR's or a stack's actions in
+// the list's legend: s opens its session, and N starts a fresh one for it.
 func (m model) sessionKeys() []string {
-	keys := []string{"s", "claude", "n", "repo"}
-	if pr, ok := m.selectedWork(); ok {
-		what := "pr"
-		if pr.Stack != nil {
-			what = "stack"
-		}
-		keys = append(keys, "N", what)
+	pr, ok := m.selectedWork()
+	if !ok {
+		return nil
 	}
-	return keys
+	what := "pr"
+	if pr.Stack != nil {
+		what = "stack"
+	}
+	return []string{"s", "claude", "N", what}
+}
+
+// sessionGlobalKeys is the feature's keys that work on any row: n, which
+// starts a session in the repo the cursor is in.
+func (m model) sessionGlobalKeys() []string {
+	return []string{"n", "repo"}
 }
 
 // sessionRowKeys is the legend's actions on the row of a session started
@@ -190,7 +195,7 @@ func (m model) sessionRowKeys() ([]string, bool) {
 	if row, ok := m.selectedRow(); !ok || row.session == nil {
 		return nil, false
 	}
-	return []string{"s", "open", "n", "repo", "d", "remove"}, true
+	return []string{"s", "open", "d", "remove"}, true
 }
 
 // sessionFooter is the footer's line and legend while n's prompt or d's

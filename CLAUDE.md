@@ -53,5 +53,5 @@ Tests named `…Live…` run only with `PRS_LIVE=1` (`scripts/check-live`). They
 
 - Bubble Tea's model is a value. In `Update`, call a method that changes the model and returns a command before the `return`: `cmd := m.animate(); return m, cmd`. Go does not fix whether `m` or the call is evaluated first in `return m, m.animate()`, so the change can be lost.
 - Commands run later, on other goroutines. A command takes what it needs from the model and its `env` when it is made, and never changes the model. Maps the model shares, such as `live.running`, are replaced, never changed in place.
-- The footer always has the same number of lines, so messages never move the legend. The legend (`hints`) is laid out in columns two keys tall; an empty pair `"", ""` ends a column early so the next group starts one of its own.
+- The footer always has the same number of lines, so messages never move the legend. The legend (`legend`) has two lines: the selected row's keys, and below them the keys that work anywhere, which must not change as the cursor moves. A feature adds to the first through `featureRowKeys` or, on a row it owns, `featureOwnedRowKeys`, and to the second through `featureGlobalKeys`.
 - GitHub names are case-insensitive: compare repos with `strings.EqualFold`, and key maps by lower-cased `OWNER/REPO`.

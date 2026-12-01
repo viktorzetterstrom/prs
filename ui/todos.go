@@ -14,15 +14,17 @@ import (
 	"github.com/viktorzetterstrom/prs/github"
 )
 
-// This file is the experimental todos feature: things to do in a repo,
-// noted with t and listed first in their repo, above its sessions and PRs,
-// so they stay in sight. x ticks one off, e changes it and d removes it.
-// With Claude sessions on, s starts a todo as a Claude session named after
-// it, which takes its row, so a todo becomes a session, and the session
-// in turn its PR. A todo done today stays on the open tab, dimmed, until
-// the day is out, and the history tab lists those done within its window.
-// The todos are kept in todos.json, which `prs todo add` writes too, so
-// every change here reads the file afresh and changes only its own todo.
+// This file is the experimental todos feature: things to do, listed at the
+// top of the open tab, under a heading of their own that is there even
+// when there are none, so they stay in sight. t notes one, in the repo the
+// cursor is in or in none, x ticks one off, e changes it and d removes it.
+// With Claude sessions on, s starts a todo that has a repo as a Claude
+// session named after it, which takes the todo's place, listed in its
+// repo: a todo becomes a session, and the session in turn its PR. A todo
+// done today stays on the open tab, dimmed, until the day is out, and the
+// history tab lists those done within its window. The todos are kept in
+// todos.json, which `prs todo add` writes too, so every change here reads
+// the file afresh and changes only its own todo.
 
 // todosState is what the todos feature keeps.
 type todosState struct {
@@ -36,8 +38,8 @@ type todosState struct {
 }
 
 // todoPrompt is t's prompt, or e's: the text typed so far, in input, the
-// repo the todo is in, which tab changes, and editing, the ID of the todo
-// e changes, or "" for a new one.
+// repo the todo is in, or "" for none, which tab changes, and editing, the
+// ID of the todo e changes, or "" for a new one.
 type todoPrompt struct {
 	input   textinput.Model
 	repo    string
@@ -51,12 +53,22 @@ type todosMsg struct {
 	err  error
 }
 
+// todoSection is the section of todos at the top of a tab: its heading,
+// its todos, and note, what it says when it has none.
+type todoSection struct {
+	heading string
+	todos   []*config.Todo
+	note    string
+}
+
 // Todo rows: the tag after a todo still to do takes the attention yellow,
-// as it is waiting on you, and one done is dimmed, with a green tag.
+// as it is waiting on you, and one done is dimmed, with a green tag. The
+// repo a todo is in goes before it, grey, like a stack layer's position.
 var (
 	todoTagStyle     = lipgloss.NewStyle().Foreground(ghAttention)
 	todoDoneTagStyle = lipgloss.NewStyle().Foreground(ghSuccess)
 	todoDoneStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	todoRepoStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
 // newTodosState is what the feature starts with: the todos in e's
@@ -97,29 +109,28 @@ func (m *model) updateTodos(msg tea.Msg) (tea.Cmd, bool) {
 	return nil, true
 }
 
-// todoRows is the todos tab t lists, by lower-cased repo: on the open tab
-// every todo still to do, and those done today, in the order they were
-// noted, so ticking one off leaves it in place; on the history tab those
-// done within its window, the most recently done first.
-func (m model) todoRows(t tab) map[string][]*config.Todo {
+// todoSection is the todos tab t starts with. The open tab always has the
+// section, with every todo still to do and those done today, in the order
+// they were noted, so ticking one off leaves it in place. The history tab
+// has it only when some were done within its window, the most recently
+// done first.
+func (m model) todoSection(t tab) *todoSection {
 	now := time.Now()
-	var shown []*config.Todo
+	s := &todoSection{heading: "todo", note: "nothing to do. t notes one"}
 	for i := range m.todos.list {
 		td := &m.todos.list[i]
 		done := !td.Done.IsZero()
 		if t == tabOpen && (!done || sameDay(td.Done, now)) || t == tabHistory && done && now.Sub(td.Done) < historyWindow {
-			shown = append(shown, td)
+			s.todos = append(s.todos, td)
 		}
 	}
 	if t == tabHistory {
-		slices.SortStableFunc(shown, func(a, b *config.Todo) int { return b.Done.Compare(a.Done) })
+		if len(s.todos) == 0 {
+			return nil
+		}
+		slices.SortStableFunc(s.todos, func(a, b *config.Todo) int { return b.Done.Compare(a.Done) })
 	}
-	rows := map[string][]*config.Todo{}
-	for _, td := range shown {
-		repo := strings.ToLower(td.Repo)
-		rows[repo] = append(rows[repo], td)
-	}
-	return rows
+	return s
 }
 
 // sameDay reports whether a and b fall on the same day here.
@@ -151,16 +162,42 @@ func todoTag(t config.Todo, now time.Time) sessionTag {
 	return sessionTag{"todo", todoTagStyle}
 }
 
-// renderTodoRow draws a todo like a session started with n: its text, cut
-// to end before the label column, and its tag in the column of the
-// sessions' marks. A todo that is done is dimmed.
-func renderTodoRow(t config.Todo, now time.Time, selected bool, layout rowLayout) string {
-	title := fitTitle(t.Text, layout.labelCol-labelGap, layout)
-	width := ansi.StringWidth(title)
+// todoRepoWidth is the width of the repo column in front of the todos in
+// rows: the widest short name among them, or 0, for no column, when none
+// has a repo.
+func todoRepoWidth(rows []listRow) int {
+	width := 0
+	for _, r := range rows {
+		if r.todo != nil {
+			width = max(width, ansi.StringWidth(github.PR{Repo: r.todo.Repo}.ShortRepo()))
+		}
+	}
+	return width
+}
+
+// todoLead is the part of a todo's row before its text, styled, and its
+// width in cells: its repo's short name, padded to the repo column's
+// width, and a gap, or nothing when there is no column.
+func todoLead(t config.Todo, repoWidth int) (lead string, width int) {
+	if repoWidth == 0 {
+		return "", 0
+	}
+	name := github.PR{Repo: t.Repo}.ShortRepo()
+	pad := strings.Repeat(" ", repoWidth-ansi.StringWidth(name)+labelGap)
+	return todoRepoStyle.Render(name) + pad, repoWidth + labelGap
+}
+
+// renderTodoRow draws a todo like a session started with n, after its
+// repo: its text, cut to end before the label column, and its tag in the
+// column of the sessions' marks. A todo that is done is dimmed.
+func renderTodoRow(t config.Todo, repoWidth int, now time.Time, selected bool, layout rowLayout) string {
+	lead, leadWidth := todoLead(t, repoWidth)
+	title := fitTitle(t.Text, layout.labelCol-labelGap-leadWidth, layout)
+	width := leadWidth + ansi.StringWidth(title)
 	if !t.Done.IsZero() {
 		title = todoDoneStyle.Render(title)
 	}
-	return selectable(labelAndTag(title, width, statusLabel{}, false, todoTag(t, now), layout), selected)
+	return selectable(labelAndTag(lead+title, width, statusLabel{}, false, todoTag(t, now), layout), selected)
 }
 
 // selectedTodo is the todo under the cursor.
@@ -171,12 +208,11 @@ func (m model) selectedTodo() (config.Todo, bool) {
 	return config.Todo{}, false
 }
 
-// todoKey handles the feature's keys on the list: t notes a todo, on the
-// open tab, and on a todo's row x ticks it off or takes it up again, e
-// changes it, d removes it and, with Claude sessions on, s starts it as a
-// session.
+// todoKey handles the feature's keys on the list: t notes a todo, and on a
+// todo's row x ticks it off or takes it up again, e changes it, d removes
+// it and, with Claude sessions on, s starts it as a session.
 func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
-	if key == "t" && m.tab == tabOpen {
+	if key == "t" {
 		next, cmd := m.promptTodo(config.Todo{})
 		return next, cmd, true
 	}
@@ -198,35 +234,38 @@ func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
 			m.notice = fmt.Sprintf("removed %q", t.Text)
 		}
 	case "s":
-		if !m.experimental.ClaudeSessions {
+		switch {
+		case !m.experimental.ClaudeSessions:
 			return m, nil, false
-		}
-		if !t.Done.IsZero() {
+		case !t.Done.IsZero():
 			m.notice = fmt.Sprintf("%q is done, x takes it up again", t.Text)
-			return m, nil, true
+		case t.Repo == "":
+			m.notice = fmt.Sprintf("%q is in no repo to start a session in; e and tab give it one", t.Text)
+		default:
+			next, cmd := m.startTodo(t)
+			return next, cmd, true
 		}
-		next, cmd := m.startTodo(t)
-		return next, cmd, true
 	default:
 		return m, nil, false
 	}
 	return m, nil, true
 }
 
-// todoKeys is t in the list's legend, on the open tab, where todos are
-// noted.
+// todoKeys is the feature's key in the line of the legend that works
+// anywhere: t.
 func (m model) todoKeys() []string {
-	if m.tab != tabOpen {
-		return nil
-	}
 	return []string{"t", "todo"}
 }
 
-// todoRowKeys is the legend's actions on a todo's row, in place of a PR's:
-// s, with Claude sessions on, and x for one still to do, x for one done,
-// and e and d for both, then t and n as on any row. ok says the cursor is
-// on a todo.
+// todoRowKeys is the legend's row line on a row of the todo section, in
+// place of a PR's: s, with Claude sessions on, and x for a todo still to
+// do and in a repo, x for one done, and e and d for every todo. The
+// section's heading has none of its own. ok says the cursor is in the
+// section.
 func (m model) todoRowKeys() ([]string, bool) {
+	if row, ok := m.selectedRow(); ok && row.todoHeading {
+		return nil, true
+	}
 	t, ok := m.selectedTodo()
 	if !ok {
 		return nil, false
@@ -235,17 +274,12 @@ func (m model) todoRowKeys() ([]string, bool) {
 	switch {
 	case !t.Done.IsZero():
 		keys = append(keys, "x", "reopen")
-	case m.experimental.ClaudeSessions:
+	case m.experimental.ClaudeSessions && t.Repo != "":
 		keys = append(keys, "s", "start", "x", "done")
 	default:
 		keys = append(keys, "x", "done")
 	}
-	keys = append(keys, "e", "edit", "d", "remove")
-	keys = append(keys, m.todoKeys()...)
-	if m.experimental.ClaudeSessions {
-		keys = append(keys, "n", "repo")
-	}
-	return keys, true
+	return append(keys, "e", "edit", "d", "remove"), true
 }
 
 // todoFooter is the footer's line and legend while t's or e's prompt is
@@ -255,34 +289,28 @@ func (m model) todoFooter() (string, []string, bool) {
 		return "", nil, false
 	}
 	p := m.todos.prompt
-	verb, what := "add", "new todo in "
+	verb, prompt := "add", "new todo"
 	if p.editing != "" {
-		verb, what = "save", "todo in "
+		verb, prompt = "save", "todo"
+	}
+	if p.repo != "" {
+		prompt += " in " + github.PR{Repo: p.repo}.ShortRepo()
 	}
 	keys := []string{"enter", verb, "esc", "cancel"}
-	if len(m.repos) > 1 {
+	if len(m.repos) > 0 {
 		keys = append(keys, "tab", "next repo")
 	}
-	prompt := what + github.PR{Repo: p.repo}.ShortRepo() + ": "
-	return itemStyle.Render(prompt + p.input.View()), keys, true
+	return itemStyle.Render(prompt + ": " + p.input.View()), keys, true
 }
 
 // promptTodo opens t's prompt, for a new todo in the repo the cursor is
-// in, or with t set e's, to change t. The repo is spelt as it is tracked,
-// which a PR's or a todo's may not be.
+// in, or in none when it is in the todo section or in no repo, or with t
+// set e's, to change t. The repo is spelt as it is tracked, which a PR's
+// or a todo's may not be.
 func (m model) promptTodo(t config.Todo) (tea.Model, tea.Cmd) {
 	repo := t.Repo
 	if t.ID == "" {
-		r, ok := m.selectedRepo()
-		switch {
-		case ok:
-			repo = r
-		case len(m.repos) > 0:
-			repo = m.repos[0]
-		default:
-			m.notice = "track a repo first"
-			return m, nil
-		}
+		repo, _ = m.selectedRepo()
 	}
 	if i := slices.IndexFunc(m.repos, func(r string) bool { return strings.EqualFold(r, repo) }); i >= 0 {
 		repo = m.repos[i]
@@ -295,8 +323,8 @@ func (m model) promptTodo(t config.Todo) (tea.Model, tea.Cmd) {
 }
 
 // updateTodoPrompt handles keys while t's or e's prompt is open: tab moves
-// the todo to the next tracked repo, enter notes or saves it, and esc, or
-// enter with nothing typed, gives up.
+// the todo to the next tracked repo, and after the last to none, enter
+// notes or saves it, and esc, or enter with nothing typed, gives up.
 func (m model) updateTodoPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	p := &m.todos.prompt
 	switch msg.String() {
@@ -307,9 +335,13 @@ func (m model) updateTodoPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		p.input.Blur()
 		return m, nil
 	case "tab":
-		if len(m.repos) > 1 {
-			i := slices.IndexFunc(m.repos, func(r string) bool { return strings.EqualFold(r, p.repo) })
-			p.repo = m.repos[(i+1)%len(m.repos)]
+		i := slices.IndexFunc(m.repos, func(r string) bool { return strings.EqualFold(r, p.repo) })
+		if p.repo == "" || i < 0 {
+			i = -1
+		}
+		p.repo = ""
+		if i+1 < len(m.repos) {
+			p.repo = m.repos[i+1]
 		}
 		return m, nil
 	case "enter":
@@ -326,7 +358,9 @@ func (m model) updateTodoPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			id = t.ID
-			m.changeTodos(func(list []config.Todo) []config.Todo { return append(list, t) })
+			if m.changeTodos(func(list []config.Todo) []config.Todo { return append(list, t) }) && m.tab != tabOpen {
+				m.notice = fmt.Sprintf("noted %q on the open tab", text)
+			}
 		} else {
 			m.changeTodos(func(list []config.Todo) []config.Todo {
 				for i := range list {
@@ -337,7 +371,7 @@ func (m model) updateTodoPrompt(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return list
 			})
 		}
-		// Its row may have come in above the cursor, or moved repo.
+		// Its row may be a new one, or one the cursor was not on.
 		m.selectRowWhere(func(r listRow) bool { return r.todo != nil && r.todo.ID == id })
 		return m, nil
 	}
@@ -382,7 +416,7 @@ func (m model) startTodo(t config.Todo) (tea.Model, tea.Cmd) {
 
 // todoStarted forgets the todo whose ID is todoID, which the session
 // sessionID was started for and now stands in for, and moves the cursor to
-// the session's row if it was on the todo's.
+// the session's row, in its repo, if it was on the todo's.
 func (m *model) todoStarted(todoID, sessionID string) {
 	t, ok := m.selectedTodo()
 	follow := ok && t.ID == todoID

@@ -34,14 +34,20 @@ func TestTodoAddAndList(t *testing.T) {
 		t.Fatalf("the todo should be saved in the repo as it is tracked: %+v", todos)
 	}
 
+	stdout, _, err = runCLI(t, "todo", "add", "--no-repo", "reply to erik")
+	if err != nil || stdout != "added: reply to erik\n" {
+		t.Fatalf("--no-repo should note a todo in no repo: %q, %v", stdout, err)
+	}
+
 	// One done in prs is no longer listed.
+	todos, _ = config.LoadTodos()
 	done, _ := config.NewTodo("owner/config", "write the update", time.Now())
 	done.Done = time.Now()
 	if err := config.SaveTodos(append(todos, done)); err != nil {
 		t.Fatal(err)
 	}
 	stdout, _, err = runCLI(t, "todo")
-	if err != nil || stdout != "Owner/Platform\tbump the sdk\n" {
+	if err != nil || stdout != "Owner/Platform\tbump the sdk\n\treply to erik\n" {
 		t.Errorf("list = %q, %v", stdout, err)
 	}
 }
@@ -69,12 +75,13 @@ func TestTodoRefusesWhileTodosAreOff(t *testing.T) {
 func TestTodoAddNeedsATrackedRepoAndText(t *testing.T) {
 	withTodos(t, true, "owner/platform")
 	_, _, err := runCLI(t, "todo", "add", "--repo", "owner/other", "bump the sdk")
-	if err == nil || !strings.Contains(err.Error(), "prs repos add owner/other") {
-		t.Errorf("an untracked repo should be refused with a way out, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "prs repos add owner/other") || !strings.Contains(err.Error(), "--no-repo") {
+		t.Errorf("an untracked repo should be refused with ways out, got %v", err)
 	}
 	for _, args := range [][]string{
 		{"todo", "add", "--repo", "owner/platform"},
 		{"todo", "add", "--repo", "not-a-repo", "bump the sdk"},
+		{"todo", "add", "--repo", "owner/platform", "--no-repo", "bump the sdk"},
 		{"todo", "done"},
 	} {
 		if _, _, err := runCLI(t, args...); !errors.As(err, new(usageError)) {
@@ -97,8 +104,11 @@ func TestTodoAddDefaultsToTheCurrentRepo(t *testing.T) {
 		t.Fatalf("with no --repo, and none tracked, the todo should go in the current repo: %+v", todos)
 	}
 	nowhere := func() string { return "" }
-	if err := runTodo([]string{"add", "bump the sdk"}, &out, &errOut, nowhere, false); !errors.As(err, new(usageError)) {
-		t.Errorf("outside a checkout, add should ask for --repo, got %v", err)
+	if err := runTodo([]string{"add", "reply to erik"}, &out, &errOut, nowhere, false); err != nil {
+		t.Fatal(err)
+	}
+	if todos, _ := config.LoadTodos(); len(todos) != 2 || todos[1].Repo != "" {
+		t.Fatalf("outside a checkout the todo should go in no repo: %+v", todos)
 	}
 }
 

@@ -86,17 +86,18 @@ When no repos are tracked, prs falls back to the repo of the current directory. 
 
 ## Todos (experimental)
 
-When the user has turned on todos in the experimental section of prs's config screen, prs lists the things they mean to do in each tracked repo, above that repo's PRs, so they stay in sight. Note one when the user asks to be reminded of something in prs, or to put a todo in it:
+When the user has turned on todos in the experimental section of prs's config screen, prs lists the things they mean to do at the top of its list, so they stay in sight. Note one when the user asks to be reminded of something in prs, or to put a todo in it:
 
 ```bash
 prs todo add "bump the sdk once #142 merges"                    # in the current directory's repo
-prs todo add --repo OWNER/REPO "answer the question on the rfc" # in another; --repo goes before the text
+prs todo add --repo OWNER/REPO "answer the question on the rfc" # in another tracked repo
+prs todo add --no-repo "reply to erik about the plan"           # in none
 prs todo                                                        # those still to do: OWNER/REPO, a tab, the text
 ```
 
-Write the todo the way the user would note it: short, lowercase, saying what to do. It shows in prs at its next refresh. The user ticks todos off, and starts one as a Claude session, in prs itself; there is no command for either.
+The flags go before the text. A todo's repo is where prs can later start it as a Claude session, so give it the repo the work is in, and none for anything that is not work in a repo; outside a checkout, with no flag, it goes in none. Write the todo the way the user would note it: short, lowercase, saying what to do. It shows in prs at its next refresh. The user ticks todos off, and starts one as a Claude session, in prs itself; there is no command for either.
 
-While todos are off, both commands fail and say so: tell the user how to turn them on rather than noting the todo some other way. A repo that is not tracked is refused, as prs would not show its todo; offer to track it with `prs repos add`, and only do so if the user wants it.
+While todos are off, both commands fail and say so: tell the user how to turn them on rather than noting the todo some other way. A repo that is not tracked is refused; offer to track it with `prs repos add`, and only do so if the user wants it, or note the todo with `--no-repo`.
 
 ## What prs does not cover
 
