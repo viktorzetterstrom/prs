@@ -29,6 +29,9 @@ type Experimental struct {
 	// ClaudeSessions marks PRs that have a Claude Code session, and lets s
 	// open that session.
 	ClaudeSessions bool `json:"claudeSessions,omitempty"`
+	// Todos lists things to do in each repo, which t notes and, with
+	// ClaudeSessions on, s starts as a Claude session.
+	Todos bool `json:"todos,omitempty"`
 }
 
 func Path() (string, error) {

@@ -19,16 +19,16 @@ A terminal UI and CLI, in Go, that lists your open GitHub pull requests across t
 
 ## Layout
 
-- `main.go`, `list.go`, `repos.go`, `statusline.go`, `tabtitle.go`, `skill.go`: the CLI and its subcommands. `statusline` and `tabtitle` run inside Claude Code, as its status line and as a hook, so they print nothing Claude would read and never fail loudly. `settings.go` edits Claude Code's `settings.json` one top-level setting at a time, leaving the rest of the file as the user wrote it.
+- `main.go`, `list.go`, `repos.go`, `todo.go`, `statusline.go`, `tabtitle.go`, `skill.go`: the CLI and its subcommands. `statusline` and `tabtitle` run inside Claude Code, as its status line and as a hook, so they print nothing Claude would read and never fail loudly. `settings.go` edits Claude Code's `settings.json` one top-level setting at a time, leaving the rest of the file as the user wrote it.
 - `skill/SKILL.md`: the Claude Code skill `prs skill install` installs, which teaches Claude the CLI. Keep it in step with the commands; an installed copy refreshes itself after an update.
-- `config/`: the files under `~/.config/prs`: `config.json` (repos and experimental settings), `sessions.json`, `usage.json`.
+- `config/`: the files under `~/.config/prs`: `config.json` (repos and experimental settings), `sessions.json`, `todos.json`, `usage.json`.
 - `github/`: everything asked of GitHub, through `gh`.
 - `claude/`: what prs reads from Claude Code: `claude agents --json` and the session transcripts. Neither is a documented interface, so everything there fails soft.
 - `ghostty/`: what prs asks of Ghostty, as AppleScript run with osascript. Scripts live only here.
 - `ui/`: the TUI.
   - `list.go`: the model, `Update` and `View`. `config.go`: the config screen. `row.go`: drawing a PR's row.
   - `env.go`: everything the model reaches outside prs for (GitHub, Claude Code, Ghostty, git, processes, prs's own files, clipboard, browser). `demo.go`: the demo's env.
-  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions, with a file per part: `sessionmarks.go`, `sessionopen.go` (`s`), `sessionnew.go` (`n`, `N`) and `sessionremove.go` (`d`). `usage.go`: the Claude usage line.
+  - `features.go`: the hooks through which the list calls into experimental features. `live.go`: the poll of running Claude sessions. `session.go`: Claude sessions, with a file per part: `sessionmarks.go`, `sessionopen.go` (`s`), `sessionnew.go` (`n`, `N`) and `sessionremove.go` (`d`). `todos.go`: todos, which `s` turns into sessions. `usage.go`: the Claude usage line.
 
 ## Adding an experimental feature
 

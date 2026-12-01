@@ -50,10 +50,12 @@ type env struct {
 	// copy puts text on the clipboard, and browse opens a URL.
 	copy   func(text string) error
 	browse func(url string) error
-	// prs's own files: the sessions started with n, the config, and the
-	// usage the status line saved.
+	// prs's own files: the sessions started with n, the todos, the config,
+	// and the usage the status line saved.
 	loadSessions func() ([]config.Session, error)
 	saveSessions func([]config.Session) error
+	loadTodos    func() ([]config.Todo, error)
+	saveTodos    func([]config.Todo) error
 	saveConfig   func(config.Config) error
 	usage        func() (config.Usage, bool)
 	// demo says this is the demo's env, which saves nothing, so the config
@@ -94,6 +96,8 @@ func realEnv() env {
 		browse:       browse,
 		loadSessions: config.LoadSessions,
 		saveSessions: config.SaveSessions,
+		loadTodos:    config.LoadTodos,
+		saveTodos:    config.SaveTodos,
 		saveConfig:   func(c config.Config) error { return c.Save() },
 		usage: func() (config.Usage, bool) {
 			u, ok, _ := config.LoadUsage()

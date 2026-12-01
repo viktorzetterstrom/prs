@@ -23,6 +23,9 @@ Usage:
   prs repos                  list tracked repos
   prs repos add OWNER/REPO…  start tracking repos
   prs repos rm OWNER/REPO…   stop tracking repos
+  prs todo                   list the todos still to do (experimental)
+  prs todo add TEXT…         note a todo in the current directory's repo;
+                             --repo OWNER/REPO, before the text, picks another
   prs skill                  print a Claude Code skill that teaches an agent to use prs
   prs skill install          install that skill as ~/.claude/skills/prs/SKILL.md
   prs statusline install     have Claude Code report its usage limits to prs, as its status line
@@ -90,6 +93,8 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 		switch cmd[0] {
 		case "repos":
 			return runRepos(cmd[1:], stdout, stderr, *demo)
+		case "todo":
+			return runTodo(cmd[1:], stdout, stderr, github.CurrentRepo, *demo)
 		case "skill":
 			return runSkill(cmd[1:], stdout)
 		case "statusline":

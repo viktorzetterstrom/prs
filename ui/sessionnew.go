@@ -25,7 +25,8 @@ import (
 // for repo is done, and pending that enter came first, so the session
 // starts as soon as it is, named name. For a fresh session for a PR or a
 // stack, prs is their numbers and work what the prompt calls them; both
-// are empty for new work.
+// are empty for new work. todo is the ID of the todo s starts the session
+// for, which the session takes the place of, or "".
 type sessionPrompt struct {
 	input   textinput.Model
 	repo    string
@@ -36,6 +37,7 @@ type sessionPrompt struct {
 	name    string
 	prs     []int
 	work    string
+	todo    string
 }
 
 // checkoutMsg says where a new session in repo starts: dir, the checkout
@@ -111,17 +113,10 @@ func (m model) promptNewSession(fresh bool) (tea.Model, tea.Cmd) {
 		if s, ok := m.sessionFor(pr); ok {
 			prefer = s.Dir
 		}
-	} else if row, ok := m.selectedRow(); ok {
-		switch {
-		case row.heading != "":
-			repo = row.repo
-		case row.session != nil:
-			repo = row.session.Repo
-		default:
-			pr, _ := m.selectedWork()
-			repo = pr.Repo
-		}
+	} else if r, ok := m.selectedRepo(); ok {
+		repo = r
 	}
+	m.sessions.prompt.todo = ""
 	m.mode = modeNewSession
 	m.sessions.prompt.input.SetValue("")
 	return m, tea.Batch(m.sessions.prompt.input.Focus(), m.lookUpCheckout(repo, prefer))
@@ -198,13 +193,15 @@ func (m model) updateNewSession(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// startSession starts the session n's prompt set up, in its checkout and
-// named unless the name was left empty: in a Ghostty tab of its own, or else
-// in this terminal. It gives the session an ID of its own choosing and
-// remembers it, with the PRs it is for, so the list can show it: on its own
-// row until it has a PR, or on its PR's or stack's.
+// startSession starts the session n's prompt set up, or s on a todo, in
+// its checkout and named unless the name was left empty: in a Ghostty tab
+// of its own, or else in this terminal. It gives the session an ID of its
+// own choosing and remembers it, with the PRs it is for, so the list can
+// show it: on its own row until it has a PR, or on its PR's or stack's. A
+// session started from a todo takes the todo's place.
 func (m model) startSession() (tea.Model, tea.Cmd) {
-	dir, name := m.sessions.prompt.dir, m.sessions.prompt.name
+	dir, name, todo := m.sessions.prompt.dir, m.sessions.prompt.name, m.sessions.prompt.todo
+	m.sessions.prompt.todo = ""
 	if dir == "" {
 		m.notice = fmt.Sprintf("found no checkout of %s on this machine", m.sessions.prompt.repo)
 		return m, nil
@@ -217,6 +214,9 @@ func (m model) startSession() (tea.Model, tea.Cmd) {
 	m.sessions.started = append(m.sessions.started, config.Session{ID: id, Repo: m.sessions.prompt.repo, Name: name, Dir: dir, Started: time.Now(), PRs: m.sessions.prompt.prs})
 	m.saveSessions()
 	m.syncList()
+	if todo != "" {
+		m.todoStarted(todo, id)
+	}
 
 	args := []string{"--session-id", id}
 	command := "claude --session-id " + id

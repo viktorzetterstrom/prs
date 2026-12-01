@@ -41,9 +41,9 @@ var (
 )
 
 // listRow is one line of the PR list: a repo heading, a PR, the header of a
-// stack, or an "empty repo" note. PR rows and stack headers are selectable,
-// and so are repo headings while Claude sessions are on; prIndex indexes
-// tabView.ordered.
+// stack, a session started with n, a todo, or an "empty repo" note. All but
+// the note are selectable, and so are repo headings while Claude sessions
+// or todos are on; prIndex indexes tabView.ordered.
 type listRow struct {
 	heading string
 	// repo is the OWNER/REPO a heading row is for.
@@ -53,11 +53,17 @@ type listRow struct {
 	stack []github.PR
 	// indent goes in front of a PR row: stackIndent for a layer of a stack.
 	indent string
-	// session is set on the row of a session started with n.
+	// session is set on the row of a session started with n, and todo on
+	// a todo's.
 	session *config.Session
+	todo    *config.Todo
 	empty   bool
 	spacer  bool
 }
+
+// owned reports whether a feature owns the row, which then has no PR, Slack
+// line or page of its own: a session's or a todo's.
+func (r listRow) owned() bool { return r.session != nil || r.todo != nil }
 
 type tickMsg time.Time
 
@@ -123,6 +129,9 @@ const (
 	// modeConfirmRemove is the list asking whether to remove the session
 	// in removing.
 	modeConfirmRemove
+	// modeTodo is the list with t's prompt open, for a todo's text, or e's,
+	// to change it.
+	modeTodo
 )
 
 type model struct {
@@ -160,11 +169,12 @@ type model struct {
 
 	// What the experimental features keep, each in its own struct, defined
 	// in the feature's file: live is which Claude sessions run, which the
-	// session marks follow (live.go), and sessions the Claude sessions
-	// feature's (session.go). features.go is where the rest of the list
-	// calls into them.
+	// session marks follow (live.go), sessions the Claude sessions
+	// feature's (session.go), and todos the todos' (todos.go). features.go
+	// is where the rest of the list calls into them.
 	live     liveSessions
 	sessions sessionsState
+	todos    todosState
 
 	// usage is the Claude usage `prs statusline` saved, once hasUsage is
 	// set. See usage.go.
@@ -287,11 +297,12 @@ func (m *model) syncList() {
 // syncOptions is what the experimental settings change about the list's
 // rows.
 type syncOptions struct {
-	// headings makes repo headings selectable, so n can start a session in
-	// a repo with no PRs.
+	// headings makes repo headings selectable, so n can start a session, or
+	// t note a todo, in a repo with no PRs.
 	headings bool
-	// sessions is the sessions started with n for new work, by lower-cased
-	// repo, listed first in their repo.
+	// todos is the todos to list, by lower-cased repo, first in their repo,
+	// and sessions the sessions started with n for new work, listed next.
+	todos    map[string][]*config.Todo
 	sessions map[string][]*config.Session
 }
 
@@ -309,6 +320,7 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 
 	if len(repos) <= 1 {
 		if len(repos) == 1 {
+			v.addTodos(opts.todos[strings.ToLower(repos[0])])
 			v.addSessions(opts.sessions[strings.ToLower(repos[0])])
 		}
 		v.addPRs(v.prs)
@@ -329,10 +341,11 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 					inRepo = append(inRepo, pr)
 				}
 			}
-			sessions := opts.sessions[strings.ToLower(repo)]
-			if len(inRepo) == 0 && len(sessions) == 0 {
+			todos, sessions := opts.todos[strings.ToLower(repo)], opts.sessions[strings.ToLower(repo)]
+			if len(inRepo) == 0 && len(sessions) == 0 && len(todos) == 0 {
 				v.rows = append(v.rows, listRow{empty: true})
 			}
+			v.addTodos(todos)
 			v.addSessions(sessions)
 			v.addPRs(inRepo)
 		}
@@ -358,6 +371,13 @@ func (v *tabView) addPRs(prs []github.PR) {
 	}
 }
 
+// addTodos appends a row for each todo, in the order given.
+func (v *tabView) addTodos(todos []*config.Todo) {
+	for _, t := range todos {
+		v.addSelectable(listRow{todo: t})
+	}
+}
+
 // addSessions appends a row for each session started with n, newest first.
 func (v *tabView) addSessions(sessions []*config.Session) {
 	for i := len(sessions) - 1; i >= 0; i-- {
@@ -376,7 +396,7 @@ func (v *tabView) addSelectable(row listRow) {
 }
 
 // selectedRow is the row under the cursor: a PR, a stack's header, a repo
-// heading or a session started with n.
+// heading, a session started with n or a todo.
 func (m model) selectedRow() (listRow, bool) {
 	v := m.cur()
 	if v.cursor < 0 || v.cursor >= len(v.selectable) {
@@ -385,11 +405,30 @@ func (m model) selectedRow() (listRow, bool) {
 	return v.rows[v.selectable[v.cursor]], true
 }
 
+// selectedRepo is the repo of the row under the cursor: a heading's, a
+// PR's, a stack's, a session's or a todo's.
+func (m model) selectedRepo() (string, bool) {
+	row, ok := m.selectedRow()
+	switch {
+	case !ok:
+		return "", false
+	case row.heading != "":
+		return row.repo, true
+	case row.session != nil:
+		return row.session.Repo, true
+	case row.todo != nil:
+		return row.todo.Repo, true
+	case row.stack != nil:
+		return row.stack[0].Repo, true
+	}
+	return m.cur().ordered[row.prIndex].Repo, true
+}
+
 // selectedPR is the PR under the cursor. On a stack's header or a repo
 // heading there is none.
 func (m model) selectedPR() (github.PR, bool) {
 	row, ok := m.selectedRow()
-	if !ok || row.stack != nil || row.heading != "" || row.session != nil {
+	if !ok || row.stack != nil || row.heading != "" || row.owned() {
 		return github.PR{}, false
 	}
 	return m.cur().ordered[row.prIndex], true
@@ -400,7 +439,7 @@ func (m model) selectedPR() (github.PR, bool) {
 func (m model) selectedSlack() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok || row.heading != "" || row.session != nil:
+	case !ok || row.heading != "" || row.owned():
 		return "", false
 	case row.stack != nil:
 		return github.FormatStackForSlack(row.stack), true
@@ -414,7 +453,7 @@ func (m model) selectedSlack() (string, bool) {
 func (m model) selectedURL() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok || row.session != nil:
+	case !ok || row.owned():
 		return "", false
 	case row.heading != "":
 		return "https://github.com/" + row.repo, true
@@ -564,10 +603,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfig(msg)
 		case modeAddRepo:
 			return m.updateAddRepo(msg)
-		case modeNewSession:
-			return m.updateNewSession(msg)
-		case modeConfirmRemove:
-			return m.updateConfirmRemove(msg)
+		}
+		if next, cmd, ok := m.featureModeKey(msg); ok {
+			return next, cmd
 		}
 
 		m.notice = ""
@@ -745,8 +783,8 @@ func (m model) View() string {
 		body = m.renderLoading()
 	case v.err != nil && !v.loaded:
 		body = errorStyle.Render(fmt.Sprintf("⚠ could not load prs:\n%v", indent(v.err.Error(), 2)))
-	case len(v.prs) == 0 && !slices.ContainsFunc(v.rows, func(r listRow) bool { return r.session != nil }):
-		// A session started with n still shows when there are no PRs.
+	case len(v.prs) == 0 && !slices.ContainsFunc(v.rows, listRow.owned):
+		// A session or a todo still shows when there are no PRs.
 		body = itemStyle.Render(m.emptyText(true))
 	default:
 		body = m.renderRows()
@@ -854,10 +892,15 @@ func (m model) renderRows() string {
 		widestTag = max(widestTag, ansi.StringWidth(tags[i].text))
 	}
 	var titles []string
+	now := time.Now()
 	for _, row := range v.rows {
-		if row.session != nil {
+		switch {
+		case row.session != nil:
 			titles = append(titles, m.sessionTitle(*row.session))
 			widestTag = max(widestTag, ansi.StringWidth(m.startedTag(*row.session).text))
+		case row.todo != nil:
+			titles = append(titles, row.todo.Text)
+			widestTag = max(widestTag, ansi.StringWidth(todoTag(*row.todo, now).text))
 		}
 	}
 	layout := newRowLayout(v.ordered, m.width, widestTag, titles...)
@@ -882,6 +925,8 @@ func (m model) renderRows() string {
 			lines[i] = renderStackHeader(row.stack, selected, layout, m.sessionTag(row.stack[0]))
 		case row.session != nil:
 			lines[i] = renderSessionRow(m.sessionTitle(*row.session), m.startedTag(*row.session), selected, layout)
+		case row.todo != nil:
+			lines[i] = renderTodoRow(*row.todo, now, selected, layout)
 		case v.ordered[row.prIndex].Stack != nil:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout, sessionTag{})
 		default:
@@ -949,6 +994,7 @@ func newModel(e env, repos []string, currentRepo string, firstRun bool) model {
 		spinner:     sp,
 		firstRun:    firstRun,
 		sessions:    newSessionsState(e),
+		todos:       newTodosState(e),
 	}
 	// Mark what Init will start loading so the first frame already shows
 	// the spinners (see Init).

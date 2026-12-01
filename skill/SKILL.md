@@ -1,6 +1,6 @@
 ---
 name: prs
-description: Look up the user's own open GitHub pull requests across the repos they track, with review and CI status and a ready-made Slack line for each, using the `prs` CLI. Use when the user asks about their open PRs, which of their PRs need attention or are waiting on review, wants their PRs listed or posted in Slack, or wants to change which repos prs tracks.
+description: Look up the user's own open GitHub pull requests across the repos they track, with review and CI status and a ready-made Slack line for each, using the `prs` CLI, and note todos in it. Use when the user asks about their open PRs, which of their PRs need attention or are waiting on review, wants their PRs listed or posted in Slack, wants to change which repos prs tracks, or wants a todo noted in prs.
 ---
 
 # prs
@@ -83,6 +83,20 @@ prs repos rm OWNER/REPO [...]     # stop tracking
 The list is the user's own setting, stored in `~/.config/prs/config.json`. Change it only when they ask, and with these commands rather than by editing the file. Adding a repo that is already tracked, or removing one that is not, does nothing, so the commands are safe to repeat.
 
 When no repos are tracked, prs falls back to the repo of the current directory. Look at `repos` in the output before telling the user they have no open PRs anywhere else.
+
+## Todos (experimental)
+
+When the user has turned on todos in the experimental section of prs's config screen, prs lists the things they mean to do in each tracked repo, above that repo's PRs, so they stay in sight. Note one when the user asks to be reminded of something in prs, or to put a todo in it:
+
+```bash
+prs todo add "bump the sdk once #142 merges"                    # in the current directory's repo
+prs todo add --repo OWNER/REPO "answer the question on the rfc" # in another; --repo goes before the text
+prs todo                                                        # those still to do: OWNER/REPO, a tab, the text
+```
+
+Write the todo the way the user would note it: short, lowercase, saying what to do. It shows in prs at its next refresh. The user ticks todos off, and starts one as a Claude session, in prs itself; there is no command for either.
+
+While todos are off, both commands fail and say so: tell the user how to turn them on rather than noting the todo some other way. A repo that is not tracked is refused, as prs would not show its todo; offer to track it with `prs repos add`, and only do so if the user wants it.
 
 ## What prs does not cover
 

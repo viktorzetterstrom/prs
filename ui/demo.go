@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/atotto/clipboard"
@@ -18,6 +20,7 @@ import (
 
 // demoEnv is the env --demo runs with.
 func demoEnv() env {
+	todos := &demoTodoFile{todos: demoTodos(time.Now())}
 	return env{
 		openPRs:   github.DemoPRs,
 		closedPRs: github.DemoClosedSince,
@@ -38,6 +41,8 @@ func demoEnv() env {
 			return nil, nil
 		},
 		saveSessions: func([]config.Session) error { return nil },
+		loadTodos:    todos.load,
+		saveTodos:    todos.save,
 		saveConfig:   func(config.Config) error { return nil },
 		usage: func() (config.Usage, bool) {
 			return demoUsage(time.Now()), true
@@ -110,5 +115,38 @@ func demoUsage(now time.Time) config.Usage {
 		Updated: now,
 		Session: &config.UsageWindow{Used: 32, Resets: now.Add(2*time.Hour + 20*time.Minute)},
 		Week:    &config.UsageWindow{Used: 81, Resets: now.Add(3 * 24 * time.Hour)},
+	}
+}
+
+// demoTodoFile keeps the demo's todos in memory, in place of todos.json,
+// so they can be added, ticked off and started without a file. prs reads
+// the todos from a command and writes them from Update, so it is locked.
+type demoTodoFile struct {
+	mu    sync.Mutex
+	todos []config.Todo
+}
+
+func (f *demoTodoFile) load() ([]config.Todo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.todos), nil
+}
+
+func (f *demoTodoFile) save(todos []config.Todo) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.todos = slices.Clone(todos)
+	return nil
+}
+
+// demoTodos is one todo in each state: noted days ago, noted today, done
+// today, and done earlier in the week, which only the history tab lists.
+func demoTodos(now time.Time) []config.Todo {
+	day := 24 * time.Hour
+	return []config.Todo{
+		{ID: "demo0001", Repo: github.DemoRepos[0], Text: "raise the webhook retry limit once #156 merges", Added: now.Add(-3 * day)},
+		{ID: "demo0002", Repo: github.DemoRepos[1], Text: "answer the question on the config schema", Added: now.Add(-2 * time.Hour)},
+		{ID: "demo0003", Repo: github.DemoRepos[0], Text: "rotate the staging api key", Added: now.Add(-day), Done: now.Add(-time.Hour)},
+		{ID: "demo0004", Repo: github.DemoRepos[1], Text: "write up the retry design", Added: now.Add(-5 * day), Done: now.Add(-2 * day)},
 	}
 }

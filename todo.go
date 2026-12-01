@@ -1,0 +1,110 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/viktorzetterstrom/prs/config"
+	"github.com/viktorzetterstrom/prs/github"
+)
+
+// runTodo handles `prs todo`, which lists the todos still to do, and `prs
+// todo add [--repo OWNER/REPO] TEXT…`, which notes one, so a todo can be
+// noted from a script or by Claude in the middle of other work. Todos are
+// experimental, so both refuse until the user has turned them on in prs.
+// currentRepo is the repo of the current directory, which add notes the
+// todo in unless --repo says otherwise.
+func runTodo(args []string, stdout, stderr io.Writer, currentRepo func() string, demo bool) error {
+	if len(args) > 0 && args[0] != "add" {
+		return usageError(fmt.Sprintf("unknown todo command %q (want add)", args[0]))
+	}
+	if demo {
+		return errors.New("demo mode keeps no todos")
+	}
+	cfg, _, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("could not read config: %w", err)
+	}
+	if !cfg.Experimental.Todos {
+		return errors.New("todos are experimental and turned off; turn them on in the experimental section of prs's config screen")
+	}
+	if len(args) == 0 {
+		return listTodos(stdout, stderr)
+	}
+	return addTodo(args[1:], cfg.Repos, stdout, stderr, currentRepo)
+}
+
+// listTodos prints the todos still to do, one per line, as OWNER/REPO and
+// the todo's text separated by a tab, in the order they were noted.
+func listTodos(stdout, stderr io.Writer) error {
+	todos, err := config.LoadTodos()
+	if err != nil {
+		return fmt.Errorf("could not read the todos: %w", err)
+	}
+	n := 0
+	for _, t := range todos {
+		if t.Done.IsZero() {
+			fmt.Fprintf(stdout, "%s\t%s\n", t.Repo, t.Text)
+			n++
+		}
+	}
+	if n == 0 {
+		fmt.Fprintln(stderr, "nothing to do")
+	}
+	return nil
+}
+
+// addTodo notes a todo in the repo --repo names, or else in currentRepo's.
+// The repo must be one of tracked, as prs shows no other repo's todos,
+// unless none is tracked, when prs falls back to the current directory's
+// repo, so any may come to be shown.
+func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func() string) error {
+	fs := flag.NewFlagSet("prs todo add", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	repoFlag := fs.String("repo", "", "the repo the todo is in, as OWNER/REPO (default the current directory's)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return usageError(err.Error())
+	}
+	text := strings.Join(strings.Fields(strings.Join(fs.Args(), " ")), " ")
+	if text == "" {
+		return usageError("prs todo add needs the todo's text")
+	}
+	repo := *repoFlag
+	if repo == "" {
+		if repo = currentRepo(); repo == "" {
+			return usageError("not in a checkout of a github repo; say which repo with --repo OWNER/REPO")
+		}
+	}
+	if !github.ValidRepo(repo) {
+		return usageError(fmt.Sprintf("expected OWNER/REPO, got %q", repo))
+	}
+	if len(tracked) > 0 {
+		i := slices.IndexFunc(tracked, func(r string) bool { return strings.EqualFold(r, repo) })
+		if i < 0 {
+			return fmt.Errorf("%s is not tracked, so prs would not show the todo; track it with `prs repos add %s`", repo, repo)
+		}
+		repo = tracked[i]
+	}
+
+	todos, err := config.LoadTodos()
+	if err != nil {
+		return fmt.Errorf("could not read the todos: %w", err)
+	}
+	t, err := config.NewTodo(repo, text, time.Now())
+	if err != nil {
+		return err
+	}
+	if err := config.SaveTodos(append(todos, t)); err != nil {
+		return fmt.Errorf("could not save the todos: %w", err)
+	}
+	fmt.Fprintf(stdout, "added to %s: %s\n", repo, text)
+	return nil
+}

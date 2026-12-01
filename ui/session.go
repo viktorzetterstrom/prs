@@ -178,8 +178,7 @@ func (m model) sessionKeys() []string {
 		if pr.Stack != nil {
 			what = "stack"
 		}
-		// The empty pair keeps r and c in a column of their own.
-		keys = append(keys, "N", what, "", "")
+		keys = append(keys, "N", what)
 	}
 	return keys
 }
@@ -191,8 +190,7 @@ func (m model) sessionRowKeys() ([]string, bool) {
 	if row, ok := m.selectedRow(); !ok || row.session == nil {
 		return nil, false
 	}
-	// The empty pair keeps r and c in a column of their own.
-	return []string{"s", "open", "n", "repo", "d", "remove", "", ""}, true
+	return []string{"s", "open", "n", "repo", "d", "remove"}, true
 }
 
 // sessionFooter is the footer's line and legend while n's prompt or d's
