@@ -46,10 +46,6 @@ The config screen's experimental section has opt-in features that may change or 
 
 `prs statusline install` sets prs up as Claude Code's status line, the one way Claude Code hands out your subscription's usage: each running session then reports it to prs, which shows it under the key legend, for the 5-hour session and the week, with when each resets. The figure turns yellow from 75% and red from 90%, and a window that has reset since the last report is left out until a session reports again. Claude Code's own status line stays empty. It has room for one status line, so install leaves one that is already set alone; to undo it, remove `statusLine` from `~/.claude/settings.json`. The latest report is kept in `~/.config/prs/usage.json`.
 
-### Tab titles
-
-`prs tabtitle install` has every Claude Code session title its terminal tab with the repo it is in, what Claude is doing, and the name you gave the session, such as `prs ✳ fix login`: `✳` when Claude is done, `◐` while it works, and `?` while it waits for an answer or for permission. A session you have not named, with `n` in prs, `--name` or `/rename`, shows just the repo and the glyph, never the title Claude makes up for it; a folder that is not a checkout of a GitHub repo goes by its own name. It works in any terminal that takes a title, and needs prs only as the hook: install turns Claude Code's own titles off, with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, and adds `prs tabtitle` to the hooks in `~/.claude/settings.json` for the events that change what Claude is doing, leaving the rest of the file as it was. Each run takes about 50 ms. Sessions started after install use it; `prs tabtitle uninstall` takes it all out again. A `/rename` shows from the next prompt, and a turn cut short with esc, which runs no hook, shows as done once Claude has waited a minute for you.
-
 ## Scripts and agents
 
 When stdout is not a terminal, `prs` prints a tab-separated list and exits instead of opening the UI.
@@ -64,8 +60,6 @@ When stdout is not a terminal, `prs` prints a tab-separated list and exits inste
 | `prs todo add TEXT…`        | Note a todo in the current folder's repo; before the text, `--repo OWNER/REPO` picks another and `--no-repo` none |
 | `prs skill install`         | Install a Claude Code skill that teaches Claude these commands |
 | `prs statusline install`    | Have Claude Code report its usage limits to prs, as its status line |
-| `prs tabtitle install`      | Have Claude Code sessions title their tabs with their repo, state and name |
-| `prs tabtitle uninstall`    | Give Claude Code its own tab titles back                      |
 | `prs --version`             | Print the installed version                                   |
 
 `prs skill` prints the skill instead, to read it or to give it to another agent. Once installed, the skill stays in step with `prs`: after an update, the next run of `prs` refreshes it.

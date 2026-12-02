@@ -148,21 +148,6 @@ func (ix *Index) Find(ids []string) map[string]Session {
 	return found
 }
 
-// CustomTitle is the name the session whose transcript is at path was
-// given, with --name or /rename, or "" when it was given none or the
-// transcript cannot be read. A title Claude Code wrote for it does not
-// count.
-func CustomTitle(path string) string {
-	if path == "" {
-		return ""
-	}
-	t := &transcript{}
-	if t.update(path) != nil {
-		return ""
-	}
-	return t.customTitle
-}
-
 // Dirs returns the directories sessions ran in, the most recently used
 // first.
 func (ix *Index) Dirs() []string {

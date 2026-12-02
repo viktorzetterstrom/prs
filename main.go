@@ -29,8 +29,6 @@ Usage:
   prs skill                  print a Claude Code skill that teaches an agent to use prs
   prs skill install          install that skill as ~/.claude/skills/prs/SKILL.md
   prs statusline install     have Claude Code report its usage limits to prs, as its status line
-  prs tabtitle install       have Claude Code sessions title their tabs "repo ✳ name"
-  prs tabtitle uninstall     give Claude Code its own tab titles back
 
 Flags:
 `
@@ -56,6 +54,14 @@ func main() {
 	}
 	os.Exit(1)
 }
+
+// retired stands in for a command prs no longer has that Claude Code may
+// still run: tabtitle was one of its hooks. A Claude session started
+// before the hooks were uninstalled keeps running them until it ends, and
+// Claude Code takes the usage error an unknown command exits with as a
+// hook blocking what it was about to do, so the command quietly does
+// nothing instead. It can go once no such session is left.
+func retired() error { return nil }
 
 // run is main without the process plumbing. interactive reports whether
 // stdout is a terminal; without one the list is printed instead of opening
@@ -100,7 +106,7 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 		case "statusline":
 			return runStatusline(cmd[1:], stdout)
 		case "tabtitle":
-			return runTabTitle(cmd[1:], stdout)
+			return retired()
 		default:
 			return usageError(fmt.Sprintf("unknown command %q", cmd[0]))
 		}

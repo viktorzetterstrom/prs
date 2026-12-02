@@ -273,6 +273,17 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 	}
 }
 
+// TestRetiredCommandsDoNothing checks that a command Claude Code may
+// still run, from a session started before it was uninstalled, succeeds
+// without a word, as an error would block what Claude was doing.
+func TestRetiredCommandsDoNothing(t *testing.T) {
+	for _, args := range [][]string{{"tabtitle"}} {
+		if stdout, stderr, err := runCLI(t, args...); err != nil || stdout != "" || stderr != "" {
+			t.Errorf("%v = %q, %q, %v; want nothing", args, stdout, stderr, err)
+		}
+	}
+}
+
 func TestVersion(t *testing.T) {
 	stdout, _, err := runCLI(t, "--version")
 	if err != nil || !strings.HasPrefix(stdout, "prs ") {
