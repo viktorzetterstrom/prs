@@ -16,12 +16,13 @@ import (
 
 // This file is the experimental todos feature: things to do, listed at the
 // top of the open tab, under a heading of their own that is there even
-// when there are none, so they stay in sight. t notes one, in the repo the
-// cursor is in or in none, x ticks one off, e changes it and d removes it.
-// A todo done today stays on the open tab, dimmed, until the day is out,
-// and the history tab lists those done within its window. The todos are kept in
-// todos.json, which `prs todo add` writes too, so every change here reads
-// the file afresh and changes only its own todo.
+// when there are none, so they stay in sight. Its keys work only in that
+// section: t notes a todo, in a repo or in none, x ticks one off, e
+// changes it and d removes it. A todo done today stays on the open tab,
+// dimmed, until the day is out, and the history tab lists those done
+// within its window. The todos are kept in todos.json, which `prs todo
+// add` writes too, so every change here reads the file afresh and changes
+// only its own todo.
 
 // todosState is what the todos feature keeps.
 type todosState struct {
@@ -205,11 +206,11 @@ func (m model) selectedTodo() (config.Todo, bool) {
 	return config.Todo{}, false
 }
 
-// todoKey handles the feature's keys on the list: t notes a todo, and on a
-// todo's row x ticks it off or takes it up again, e changes it and d
-// removes it.
+// todoKey handles the feature's keys on the list, which work only in the
+// todo section, so todos keep to it: t notes a todo, and on a todo's row x
+// ticks it off or takes it up again, e changes it and d removes it.
 func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
-	if key == "t" {
+	if key == "t" && m.inTodoSection() {
 		next, cmd := m.promptTodo(config.Todo{})
 		return next, cmd, true
 	}
@@ -236,27 +237,29 @@ func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-// todoKeys is the feature's key in the line of the legend that works
-// anywhere: t.
-func (m model) todoKeys() []string {
-	return []string{"t", "todo"}
+// inTodoSection reports whether the cursor is in the todo section: on its
+// heading or on a todo.
+func (m model) inTodoSection() bool {
+	row, ok := m.selectedRow()
+	return ok && (row.todoHeading || row.todo != nil)
 }
 
-// todoRowKeys is the legend's row line on a row of the todo section, in
-// place of a PR's: x, to tick a todo off or take it up again, and e and
-// d. The section's heading has none of its own. ok says the cursor is in
-// the section.
+// todoRowKeys is the legend's row line in the todo section, in place of a
+// PR's: t, and on a todo x, to tick it off or take it up again, and e and
+// d. ok says the cursor is in the section.
 func (m model) todoRowKeys() ([]string, bool) {
-	if row, ok := m.selectedRow(); ok && row.todoHeading {
-		return nil, true
-	}
-	t, ok := m.selectedTodo()
-	if !ok {
+	if !m.inTodoSection() {
 		return nil, false
 	}
-	keys := []string{"x", "done"}
-	if !t.Done.IsZero() {
-		keys = []string{"x", "reopen"}
+	keys := []string{"t", "todo"}
+	t, ok := m.selectedTodo()
+	if !ok {
+		return keys, true
+	}
+	if t.Done.IsZero() {
+		keys = append(keys, "x", "done")
+	} else {
+		keys = append(keys, "x", "reopen")
 	}
 	return append(keys, "e", "edit", "d", "remove"), true
 }
@@ -282,15 +285,11 @@ func (m model) todoFooter() (string, []string, bool) {
 	return itemStyle.Render(prompt + ": " + p.input.View()), keys, true
 }
 
-// promptTodo opens t's prompt, for a new todo in the repo the cursor is
-// in, or in none when it is in the todo section or in no repo, or with t
-// set e's, to change t. The repo is spelt as it is tracked, which a PR's
-// or a todo's may not be.
+// promptTodo opens t's prompt, for a new todo, in no repo until tab picks
+// one, or with t set e's, to change t. The repo is spelt as it is tracked,
+// which a todo's may not be.
 func (m model) promptTodo(t config.Todo) (tea.Model, tea.Cmd) {
 	repo := t.Repo
-	if t.ID == "" {
-		repo, _ = m.selectedRepo()
-	}
 	if i := slices.IndexFunc(m.repos, func(r string) bool { return strings.EqualFold(r, repo) }); i >= 0 {
 		repo = m.repos[i]
 	}

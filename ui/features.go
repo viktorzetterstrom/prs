@@ -24,7 +24,8 @@ func (m *model) updateFeatures(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 // featureKey handles a key on the list that a feature owns, and reports
-// whether one did: t, and x, e and d on a todo, with todos on.
+// whether one did: t in the todo section, and x, e and d on a todo, with
+// todos on.
 func (m model) featureKey(key string) (tea.Model, tea.Cmd, bool) {
 	if m.experimental.Todos {
 		if next, cmd, ok := m.todoKey(key); ok {
@@ -48,19 +49,10 @@ func (m model) featureModeKey(msg tea.KeyMsg) (next tea.Model, cmd tea.Cmd, ok b
 
 // featureOwnedRowKeys is the first line of the key legend when a feature
 // owns the selected row, in place of a PR's actions: a todo's or the todo
-// section heading's. ok says one does.
+// section heading's. The second line, the keys that work anywhere, is the
+// list's own, as a feature's keys work only on its rows. ok says one does.
 func (m model) featureOwnedRowKeys() (keys []string, ok bool) {
 	return m.todoRowKeys()
-}
-
-// featureGlobalKeys is what features add to the second line of the key
-// legend, the keys that work anywhere: t, with todos on.
-func (m model) featureGlobalKeys() []string {
-	var keys []string
-	if m.experimental.Todos {
-		keys = append(keys, m.todoKeys()...)
-	}
-	return keys
 }
 
 // featureFooter is the footer's line and key legend while the list is in
@@ -70,12 +62,10 @@ func (m model) featureFooter() (status string, keys []string, ok bool) {
 }
 
 // featureRows is what features change about the list's rows on tab t
-// (see syncOptions): with todos on, headings can be selected, and each
-// tab starts with its todos.
+// (see syncOptions): with todos on, each tab starts with its todos.
 func (m model) featureRows(t tab) syncOptions {
 	var opts syncOptions
 	if m.experimental.Todos {
-		opts.headings = true
 		opts.todos = m.todoSection(t)
 	}
 	return opts

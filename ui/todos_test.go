@@ -60,7 +60,7 @@ func legendLines(m model) (row, global string) {
 
 // todoModel has todos on, two repos with a PR each, and a todo in a/one
 // noted three days ago. Its selectable rows are: 0 the todo heading, 1
-// the todo, 2 heading one, 3 #1, 4 heading two, 5 #2.
+// the todo, 2 #1, 3 #2.
 func todoModel(t *testing.T) model {
 	t.Helper()
 	m := newTestModel(t, []string{"a/one", "a/two"}, "")
@@ -75,8 +75,8 @@ func todoModel(t *testing.T) model {
 func TestTodosAreListedAtTheTop(t *testing.T) {
 	m := todoModel(t)
 	inOrder(t, m.View(), "➤ todo\n", "One  bump the sdk", "todo 3d", "\n  one\n", "[#1]", "\n  two\n", "[#2]")
-	if _, global := legendLines(m); !strings.Contains(global, "t todo") {
-		t.Errorf("the legend should offer t:\n%s", global)
+	if row, _ := legendLines(m); row != "t todo" {
+		t.Errorf("the todo heading should offer t: %q", row)
 	}
 
 	m.experimental.Todos = false
@@ -117,12 +117,22 @@ func TestAnEmptyTodoSectionAboveNoPRs(t *testing.T) {
 	inOrder(t, m.View(), "➤ todo\n", "one  bump the sdk", "no open pull requests")
 }
 
-func TestTNotesATodoInTheCursorsRepo(t *testing.T) {
+func TestTWorksOnlyInTheTodoSection(t *testing.T) {
 	m := todoModel(t)
 	m, _ = send(m, key("end"), key("t"))
-	if m.mode != modeTodo || !strings.Contains(m.View(), "new todo in two:") {
-		t.Fatalf("t on #2 should ask for a todo in two:\n%s", m.View())
+	if m.mode != modeList || strings.Contains(m.View(), "new todo") {
+		t.Fatalf("t on #2 should do nothing:\n%s", m.View())
 	}
+	if row, _ := legendLines(m); strings.Contains(row, "t todo") {
+		t.Errorf("a PR's row should not offer t: %q", row)
+	}
+
+	// On a todo, t notes another, in no repo until tab picks one.
+	m, _ = send(m, key("home"), key("down"), key("t"))
+	if m.mode != modeTodo || !strings.Contains(m.View(), "new todo: ") {
+		t.Fatalf("t on a todo should ask for a todo in no repo:\n%s", m.View())
+	}
+	m, _ = send(m, key("tab"), key("tab"))
 	m = typeIn(m, "reply to erik")
 	m, _ = send(m, key("enter"))
 	saved := savedTodos(t)
@@ -152,11 +162,11 @@ func TestTOnTheTodoHeadingNotesOneInNoRepo(t *testing.T) {
 
 func TestTodoPromptMovesReposAndGivesUp(t *testing.T) {
 	m := todoModel(t)
-	m, _ = send(m, key("down"), key("down"), key("t"))
-	if !strings.Contains(m.View(), "new todo in one:") || !strings.Contains(m.View(), "tab next repo") {
-		t.Fatalf("t on heading one should ask for a todo in one, and offer tab:\n%s", m.View())
+	m, _ = send(m, key("t"))
+	if !strings.Contains(m.View(), "new todo: ") || !strings.Contains(m.View(), "tab next repo") {
+		t.Fatalf("t should ask for a todo in no repo, and offer tab:\n%s", m.View())
 	}
-	for _, want := range []string{"new todo in two:", "new todo: ", "new todo in one:"} {
+	for _, want := range []string{"new todo in one:", "new todo in two:", "new todo: "} {
 		if m, _ = send(m, key("tab")); !strings.Contains(m.View(), want) {
 			t.Fatalf("tab should go through the repos, then none, to %q:\n%s", want, m.View())
 		}
@@ -173,6 +183,8 @@ func TestTodoPromptMovesReposAndGivesUp(t *testing.T) {
 
 func TestTOnTheHistoryTabNotesATodoForTheOpenTab(t *testing.T) {
 	m := todoModel(t)
+	// The history tab has a todo section once a todo was done that week.
+	m = seedTodos(t, m, config.Todo{ID: "old", Repo: "a/one", Text: "bump the sdk", Added: time.Now(), Done: time.Now()})
 	m.env.closedPRs = func([]string, time.Time) ([]github.PR, []github.RepoError) { return nil, nil }
 	m, cmd := send(m, key("right"))
 	refresh, _ := runForRefresh(cmd)
@@ -187,8 +199,8 @@ func TestTOnTheHistoryTabNotesATodoForTheOpenTab(t *testing.T) {
 func TestXTicksATodoOffAndBack(t *testing.T) {
 	m := todoModel(t)
 	m, _ = send(m, key("down"))
-	if row, _ := legendLines(m); row != "x done   e edit   d remove" {
-		t.Errorf("a todo's row should offer x, e and d: %q", row)
+	if row, _ := legendLines(m); row != "t todo   x done   e edit   d remove" {
+		t.Errorf("a todo's row should offer t, x, e and d: %q", row)
 	}
 
 	m, _ = send(m, key("x"))
@@ -198,7 +210,7 @@ func TestXTicksATodoOffAndBack(t *testing.T) {
 	if td, ok := m.selectedTodo(); !ok || td.ID != "old" || !strings.HasSuffix(tagOf(t, m, "bump the sdk"), "done") {
 		t.Fatalf("a todo done today should stay where it was, as done:\n%s", m.View())
 	}
-	if row, _ := legendLines(m); row != "x reopen   e edit   d remove" {
+	if row, _ := legendLines(m); row != "t todo   x reopen   e edit   d remove" {
 		t.Errorf("a done todo's row should offer to reopen it: %q", row)
 	}
 
@@ -311,7 +323,7 @@ func TestARefreshShowsTodosNotedElsewhere(t *testing.T) {
 
 func TestTheGlobalKeysStayPutOnEveryRow(t *testing.T) {
 	m := todoModel(t)
-	want := "←/→ switch   ↑/↓ move   t todo   r refresh   c config"
+	want := "←/→ switch   ↑/↓ move   r refresh   c config"
 	rows := map[string]bool{}
 	for range m.cur().selectable {
 		row, global := legendLines(m)
@@ -321,7 +333,7 @@ func TestTheGlobalKeysStayPutOnEveryRow(t *testing.T) {
 		rows[row] = true
 		m, _ = send(m, key("down"))
 	}
-	for _, row := range []string{"", "x done   e edit   d remove", "o open", "enter copy   o open"} {
+	for _, row := range []string{"t todo", "t todo   x done   e edit   d remove", "enter copy   o open"} {
 		if !rows[row] {
 			t.Errorf("expected a row with the keys %q, got %v", row, rows)
 		}

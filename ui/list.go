@@ -32,8 +32,8 @@ var (
 	titleStyle        = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("255")).Background(lipgloss.Color("33")).Bold(true)
 	tabStyle          = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("245"))
 	sectionStyle      = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("245")).Bold(true)
-	// selectedHeadingStyle is a selected repo heading. Its arrow takes the
-	// padding, so the name stays where it was.
+	// selectedHeadingStyle is the todo section's heading, selected. Its
+	// arrow takes the padding, so the name stays where it was.
 	selectedHeadingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Bold(true)
 	headerStyle          = lipgloss.NewStyle().PaddingLeft(2).PaddingBottom(1)
 	checkedStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
@@ -42,12 +42,10 @@ var (
 
 // listRow is one line of the PR list: a repo heading, a PR, the header of a
 // stack, the todo section's heading or a todo, or a note, such as "empty
-// repo". PRs, stacks and todos are selectable, and so are headings while
-// todos are on; prIndex indexes tabView.ordered.
+// repo". PRs, stacks, todos and the todo section's heading are selectable;
+// prIndex indexes tabView.ordered.
 type listRow struct {
 	heading string
-	// repo is the OWNER/REPO a heading row is for.
-	repo    string
 	prIndex int
 	// stack holds a stack's layers, bottom first, on the row that heads them.
 	stack []github.PR
@@ -282,9 +280,6 @@ func (m *model) syncList() {
 // syncOptions is what the experimental settings change about the list's
 // rows.
 type syncOptions struct {
-	// headings makes headings selectable, so t can note a todo in a repo
-	// with no PRs.
-	headings bool
 	// todos is the section of todos above the repos, if there is one.
 	todos *todoSection
 }
@@ -321,12 +316,7 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 			if i > 0 {
 				v.rows = append(v.rows, listRow{spacer: true})
 			}
-			heading := listRow{heading: github.PR{Repo: repo}.ShortRepo(), repo: repo}
-			if opts.headings {
-				v.addSelectable(heading)
-			} else {
-				v.rows = append(v.rows, heading)
-			}
+			v.rows = append(v.rows, listRow{heading: github.PR{Repo: repo}.ShortRepo()})
 			var inRepo []github.PR
 			for _, pr := range v.prs {
 				if pr.Repo == repo {
@@ -377,8 +367,8 @@ func (v *tabView) addSelectable(row listRow) {
 	v.rows = append(v.rows, row)
 }
 
-// selectedRow is the row under the cursor: a PR, a stack's header, a repo
-// heading or a todo.
+// selectedRow is the row under the cursor: a PR, a stack's header, the
+// todo section's heading or a todo.
 func (m model) selectedRow() (listRow, bool) {
 	v := m.cur()
 	if v.cursor < 0 || v.cursor >= len(v.selectable) {
@@ -387,29 +377,11 @@ func (m model) selectedRow() (listRow, bool) {
 	return v.rows[v.selectable[v.cursor]], true
 }
 
-// selectedRepo is the repo of the row under the cursor: a heading's, a
-// PR's, a stack's or a todo's. The todo section's heading, and a todo with
-// no repo, have none.
-func (m model) selectedRepo() (string, bool) {
-	row, ok := m.selectedRow()
-	switch {
-	case !ok || row.todoHeading:
-		return "", false
-	case row.heading != "":
-		return row.repo, true
-	case row.todo != nil:
-		return row.todo.Repo, row.todo.Repo != ""
-	case row.stack != nil:
-		return row.stack[0].Repo, true
-	}
-	return m.cur().ordered[row.prIndex].Repo, true
-}
-
-// selectedPR is the PR under the cursor. On a stack's header or a repo
-// heading there is none.
+// selectedPR is the PR under the cursor. On a stack's header, or a row a
+// feature owns, there is none.
 func (m model) selectedPR() (github.PR, bool) {
 	row, ok := m.selectedRow()
-	if !ok || row.stack != nil || row.heading != "" || row.owned() {
+	if !ok || row.stack != nil || row.owned() {
 		return github.PR{}, false
 	}
 	return m.cur().ordered[row.prIndex], true
@@ -420,7 +392,7 @@ func (m model) selectedPR() (github.PR, bool) {
 func (m model) selectedSlack() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
-	case !ok || row.heading != "" || row.owned():
+	case !ok || row.owned():
 		return "", false
 	case row.stack != nil:
 		return github.FormatStackForSlack(row.stack), true
@@ -428,16 +400,13 @@ func (m model) selectedSlack() (string, bool) {
 	return m.cur().ordered[row.prIndex].FormatForSlack(), true
 }
 
-// selectedURL is what o opens: the selected PR, on a stack's header its
-// bottom layer, where review starts, as every layer's page maps the stack,
-// and on a repo heading the repo.
+// selectedURL is what o opens: the selected PR, or on a stack's header its
+// bottom layer, where review starts, as every layer's page maps the stack.
 func (m model) selectedURL() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
 	case !ok || row.owned():
 		return "", false
-	case row.heading != "":
-		return "https://github.com/" + row.repo, true
 	case row.stack != nil:
 		return row.stack[0].URL, true
 	}
@@ -669,7 +638,7 @@ const hintGap = "   "
 // line each:
 //
 //	enter copy   o open
-//	←/→ switch   ↑/↓ move   t todo   r refresh   c config
+//	←/→ switch   ↑/↓ move   r refresh   c config
 //
 // The first line is what the selected row does, which changes as the
 // cursor moves, and the second the keys that work anywhere, which stay
@@ -792,9 +761,8 @@ func (m model) rowsShown() bool {
 }
 
 // rowKeys is the first line of the list's legend: what the selected row
-// does, while the rows are shown. A repo heading opens the repo, and a PR
-// or a stack is copied or opened too; a row a feature owns has the
-// feature's keys instead.
+// does, while the rows are shown. A PR or a stack is copied or opened; a
+// row a feature owns has the feature's keys instead.
 func (m model) rowKeys() []string {
 	if !m.rowsShown() {
 		return nil
@@ -802,23 +770,16 @@ func (m model) rowKeys() []string {
 	if own, ok := m.featureOwnedRowKeys(); ok {
 		return own
 	}
-	row, ok := m.selectedRow()
-	switch {
-	case !ok:
+	if _, ok := m.selectedRow(); !ok {
 		return nil
-	case row.heading != "":
-		return []string{"o", "open"}
 	}
 	return []string{"enter", "copy", "o", "open"}
 }
 
 // globalKeys is the second line of the list's legend: the keys that work
-// on any row, switching tabs and moving, what features add, and refresh
-// and config, last.
+// on any row, switching tabs and moving, then refresh and config.
 func (m model) globalKeys() []string {
-	keys := []string{"←/→", "switch", "↑/↓", "move"}
-	keys = append(keys, m.featureGlobalKeys()...)
-	return append(keys, "r", "refresh", "c", "config")
+	return []string{"←/→", "switch", "↑/↓", "move", "r", "refresh", "c", "config"}
 }
 
 // windowHeight is how many list lines fit: the terminal height minus the
