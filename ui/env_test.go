@@ -69,10 +69,6 @@ func testEnv(t *testing.T) env {
 		loadTodos:    config.LoadTodos,
 		saveTodos:    config.SaveTodos,
 		saveConfig:   func(c config.Config) error { return c.Save() },
-		usage: func() (config.Usage, bool) {
-			u, ok, _ := config.LoadUsage()
-			return u, ok
-		},
 	}
 }
 

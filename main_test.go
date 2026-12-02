@@ -277,7 +277,7 @@ func TestUnknownCommandIsUsageError(t *testing.T) {
 // still run, from a session started before it was uninstalled, succeeds
 // without a word, as an error would block what Claude was doing.
 func TestRetiredCommandsDoNothing(t *testing.T) {
-	for _, args := range [][]string{{"tabtitle"}} {
+	for _, args := range [][]string{{"statusline"}, {"tabtitle"}} {
 		if stdout, stderr, err := runCLI(t, args...); err != nil || stdout != "" || stderr != "" {
 			t.Errorf("%v = %q, %q, %v; want nothing", args, stdout, stderr, err)
 		}

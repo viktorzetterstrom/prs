@@ -28,7 +28,6 @@ Usage:
                              the text, --repo OWNER/REPO picks another, --no-repo none
   prs skill                  print a Claude Code skill that teaches an agent to use prs
   prs skill install          install that skill as ~/.claude/skills/prs/SKILL.md
-  prs statusline install     have Claude Code report its usage limits to prs, as its status line
 
 Flags:
 `
@@ -55,12 +54,13 @@ func main() {
 	os.Exit(1)
 }
 
-// retired stands in for a command prs no longer has that Claude Code may
-// still run: tabtitle was one of its hooks. A Claude session started
-// before the hooks were uninstalled keeps running them until it ends, and
-// Claude Code takes the usage error an unknown command exits with as a
-// hook blocking what it was about to do, so the command quietly does
-// nothing instead. It can go once no such session is left.
+// retired stands in for the commands prs no longer has that Claude Code
+// may still run: statusline was its status line, and tabtitle one of its
+// hooks. A Claude session started before they were uninstalled keeps
+// running them until it ends, and Claude Code takes the usage error an
+// unknown command exits with as a hook blocking what it was about to do,
+// so they quietly do nothing instead. They can go once no such session is
+// left.
 func retired() error { return nil }
 
 // run is main without the process plumbing. interactive reports whether
@@ -103,9 +103,7 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 			return runTodo(cmd[1:], stdout, stderr, github.CurrentRepo, *demo)
 		case "skill":
 			return runSkill(cmd[1:], stdout)
-		case "statusline":
-			return runStatusline(cmd[1:], stdout)
-		case "tabtitle":
+		case "statusline", "tabtitle":
 			return retired()
 		default:
 			return usageError(fmt.Sprintf("unknown command %q", cmd[0]))

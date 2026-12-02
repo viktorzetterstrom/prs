@@ -44,10 +44,7 @@ func demoEnv() env {
 		loadTodos:    todos.load,
 		saveTodos:    todos.save,
 		saveConfig:   func(config.Config) error { return nil },
-		usage: func() (config.Usage, bool) {
-			return demoUsage(time.Now()), true
-		},
-		demo: true,
+		demo:         true,
 	}
 }
 
@@ -108,15 +105,6 @@ type demoGhostty struct{}
 func (demoGhostty) Focus(string) (bool, error)           { return true, nil }
 func (demoGhostty) Close(string) (ghostty.Closed, error) { return ghostty.ClosedTab, nil }
 func (demoGhostty) NewTab(string, string) error          { return nil }
-
-// demoUsage is a session well under way and a week close to its limit.
-func demoUsage(now time.Time) config.Usage {
-	return config.Usage{
-		Updated: now,
-		Session: &config.UsageWindow{Used: 32, Resets: now.Add(2*time.Hour + 20*time.Minute)},
-		Week:    &config.UsageWindow{Used: 81, Resets: now.Add(3 * 24 * time.Hour)},
-	}
-}
 
 // demoTodoFile keeps the demo's todos in memory, in place of todos.json,
 // so they can be added, ticked off and started without a file. prs reads

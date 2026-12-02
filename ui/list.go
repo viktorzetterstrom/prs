@@ -182,11 +182,6 @@ type model struct {
 	sessions sessionsState
 	todos    todosState
 
-	// usage is the Claude usage `prs statusline` saved, once hasUsage is
-	// set. See usage.go.
-	usage    config.Usage
-	hasUsage bool
-
 	// notice is a passing note in the footer, such as "no claude session
 	// for #142", cleared by the next key press.
 	notice string
@@ -274,10 +269,7 @@ func (m model) Init() tea.Cmd {
 	if m.suggestLoading {
 		cmds = append(cmds, m.fetchSuggestions(), m.spinner.Tick)
 	}
-	cmds = append(cmds,
-		tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }),
-		m.loadUsage(),
-	)
+	cmds = append(cmds, tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }))
 	return tea.Batch(cmds...)
 }
 
@@ -560,7 +552,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tickMsg:
-		cmds := []tea.Cmd{tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) }), m.loadUsage()}
+		cmds := []tea.Cmd{tea.Tick(time.Second, func(t time.Time) tea.Msg { return tickMsg(t) })}
 		// Only the tab on screen refreshes; the other catches up when shown.
 		v := m.cur()
 		if m.mode == modeList && v.loaded && !v.loading && time.Since(v.lastUpdated) >= refreshInterval {
@@ -599,10 +591,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncList()
 		cmd := m.shownChanged()
 		return m, cmd
-
-	case usageMsg:
-		m.usage, m.hasUsage = msg.usage, msg.ok
-		return m, nil
 
 	case suggestMsg:
 		repoRows := len(m.configRows())
@@ -826,9 +814,6 @@ func (m model) View() string {
 	}
 	footer.WriteString("\n" + timestamp)
 	footer.WriteString("\n\n" + legend(rowKeys, globalKeys))
-	if line := m.usageLine(time.Now()); line != "" {
-		footer.WriteString("\n\n" + line)
-	}
 
 	return m.renderHeader() + "\n" + body + "\n" + footer.String()
 }
@@ -880,9 +865,8 @@ func (m model) globalKeys() []string {
 // header, footer and key legend. Before the first WindowSizeMsg it is 16.
 func (m model) windowHeight() int {
 	if m.height > 0 {
-		// The header takes 2 lines, the footer 5 around the legend, and the
-		// usage line its own below.
-		return max(3, m.height-7-hintRows-m.usageLines(time.Now()))
+		// The header takes 2 lines, and the footer 5 around the legend.
+		return max(3, m.height-7-hintRows)
 	}
 	return 16
 }
