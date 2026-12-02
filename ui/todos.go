@@ -18,11 +18,8 @@ import (
 // top of the open tab, under a heading of their own that is there even
 // when there are none, so they stay in sight. t notes one, in the repo the
 // cursor is in or in none, x ticks one off, e changes it and d removes it.
-// With Claude sessions on, s starts a todo that has a repo as a Claude
-// session named after it, which takes the todo's place, listed in its
-// repo: a todo becomes a session, and the session in turn its PR. A todo
-// done today stays on the open tab, dimmed, until the day is out, and the
-// history tab lists those done within its window. The todos are kept in
+// A todo done today stays on the open tab, dimmed, until the day is out,
+// and the history tab lists those done within its window. The todos are kept in
 // todos.json, which `prs todo add` writes too, so every change here reads
 // the file afresh and changes only its own todo.
 
@@ -150,16 +147,16 @@ func daysSince(t, now time.Time) int {
 	return int(midnight(now).Sub(midnight(t)).Hours()/24 + 0.5)
 }
 
-// todoTag is what a todo's row shows where a session's shows its mark:
-// todo, with how many days it has waited once it has, or done.
-func todoTag(t config.Todo, now time.Time) sessionTag {
+// todoTag is what a todo's row shows in the column after the status
+// labels: todo, with how many days it has waited once it has, or done.
+func todoTag(t config.Todo, now time.Time) rowTag {
 	if !t.Done.IsZero() {
-		return sessionTag{"done", todoDoneTagStyle}
+		return rowTag{"done", todoDoneTagStyle}
 	}
 	if days := daysSince(t.Added, now); days > 0 {
-		return sessionTag{fmt.Sprintf("todo %dd", days), todoTagStyle}
+		return rowTag{fmt.Sprintf("todo %dd", days), todoTagStyle}
 	}
-	return sessionTag{"todo", todoTagStyle}
+	return rowTag{"todo", todoTagStyle}
 }
 
 // todoRepoWidth is the width of the repo column in front of the todos in
@@ -187,9 +184,9 @@ func todoLead(t config.Todo, repoWidth int) (lead string, width int) {
 	return todoRepoStyle.Render(name) + pad, repoWidth + labelGap
 }
 
-// renderTodoRow draws a todo like a session started with n, after its
-// repo: its text, cut to end before the label column, and its tag in the
-// column of the sessions' marks. A todo that is done is dimmed.
+// renderTodoRow draws a todo after its repo: its text, cut like a PR's
+// title to end before the label column, and its tag in the column after
+// the labels. A todo that is done is dimmed.
 func renderTodoRow(t config.Todo, repoWidth int, now time.Time, selected bool, layout rowLayout) string {
 	lead, leadWidth := todoLead(t, repoWidth)
 	title := fitTitle(t.Text, layout.labelCol-labelGap-leadWidth, layout)
@@ -209,8 +206,8 @@ func (m model) selectedTodo() (config.Todo, bool) {
 }
 
 // todoKey handles the feature's keys on the list: t notes a todo, and on a
-// todo's row x ticks it off or takes it up again, e changes it, d removes
-// it and, with Claude sessions on, s starts it as a session.
+// todo's row x ticks it off or takes it up again, e changes it and d
+// removes it.
 func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
 	if key == "t" {
 		next, cmd := m.promptTodo(config.Todo{})
@@ -233,18 +230,6 @@ func (m model) todoKey(key string) (tea.Model, tea.Cmd, bool) {
 		}) {
 			m.notice = fmt.Sprintf("removed %q", t.Text)
 		}
-	case "s":
-		switch {
-		case !m.experimental.ClaudeSessions:
-			return m, nil, false
-		case !t.Done.IsZero():
-			m.notice = fmt.Sprintf("%q is done, x takes it up again", t.Text)
-		case t.Repo == "":
-			m.notice = fmt.Sprintf("%q is in no repo to start a session in; e and tab give it one", t.Text)
-		default:
-			next, cmd := m.startTodo(t)
-			return next, cmd, true
-		}
 	default:
 		return m, nil, false
 	}
@@ -258,10 +243,9 @@ func (m model) todoKeys() []string {
 }
 
 // todoRowKeys is the legend's row line on a row of the todo section, in
-// place of a PR's: s, with Claude sessions on, and x for a todo still to
-// do and in a repo, x for one done, and e and d for every todo. The
-// section's heading has none of its own. ok says the cursor is in the
-// section.
+// place of a PR's: x, to tick a todo off or take it up again, and e and
+// d. The section's heading has none of its own. ok says the cursor is in
+// the section.
 func (m model) todoRowKeys() ([]string, bool) {
 	if row, ok := m.selectedRow(); ok && row.todoHeading {
 		return nil, true
@@ -270,14 +254,9 @@ func (m model) todoRowKeys() ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	var keys []string
-	switch {
-	case !t.Done.IsZero():
-		keys = append(keys, "x", "reopen")
-	case m.experimental.ClaudeSessions && t.Repo != "":
-		keys = append(keys, "s", "start", "x", "done")
-	default:
-		keys = append(keys, "x", "done")
+	keys := []string{"x", "done"}
+	if !t.Done.IsZero() {
+		keys = []string{"x", "reopen"}
 	}
 	return append(keys, "e", "edit", "d", "remove"), true
 }
@@ -399,32 +378,6 @@ func (m *model) toggleTodo(t config.Todo) {
 	})
 	if saved && m.tab == tabHistory && !t.Done.IsZero() {
 		m.notice = fmt.Sprintf("%q is back on the open tab", t.Text)
-	}
-}
-
-// startTodo is s on a todo: it starts a Claude session named after the
-// todo, in its repo's checkout, as n does with the name typed, once the
-// checkout is found. The session then takes the todo's place (see
-// todoStarted).
-func (m model) startTodo(t config.Todo) (tea.Model, tea.Cmd) {
-	cmd := m.lookUpCheckout(t.Repo, "")
-	m.sessions.prompt.prs, m.sessions.prompt.work = nil, ""
-	m.sessions.prompt.name, m.sessions.prompt.todo, m.sessions.prompt.pending = t.Text, t.ID, true
-	m.notice = fmt.Sprintf("starting a claude session for %q", t.Text)
-	return m, cmd
-}
-
-// todoStarted forgets the todo whose ID is todoID, which the session
-// sessionID was started for and now stands in for, and moves the cursor to
-// the session's row, in its repo, if it was on the todo's.
-func (m *model) todoStarted(todoID, sessionID string) {
-	t, ok := m.selectedTodo()
-	follow := ok && t.ID == todoID
-	m.changeTodos(func(list []config.Todo) []config.Todo {
-		return slices.DeleteFunc(list, func(o config.Todo) bool { return o.ID == todoID })
-	})
-	if follow {
-		m.selectRowWhere(func(r listRow) bool { return r.session != nil && r.session.ID == sessionID })
 	}
 }
 

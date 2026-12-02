@@ -361,37 +361,6 @@ func CurrentRepo() string {
 	return repoFromRemote(string(out))
 }
 
-// Checkout reports the top-level directory of the git checkout that dir is
-// in, and the OWNER/REPO of its GitHub origin. Both are "" when dir is not
-// in a checkout of a GitHub repo. It does no network call.
-func Checkout(dir string) (root, repo string) {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return "", ""
-	}
-	root = strings.TrimSpace(string(out))
-	out, err = exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return "", ""
-	}
-	if repo = repoFromRemote(string(out)); repo == "" {
-		return "", ""
-	}
-	return root, repo
-}
-
-// RepoOf is the OWNER/REPO of the GitHub repo that dir is in a checkout
-// of, by its origin remote, or "" when it is in none. Unlike Checkout it
-// asks git once, as it does not need the checkout's root, so it is the one
-// to use where speed counts, as in a hook.
-func RepoOf(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
-	if err != nil {
-		return ""
-	}
-	return repoFromRemote(string(out))
-}
-
 // repoFromRemote is the OWNER/REPO of a GitHub remote URL, or "".
 func repoFromRemote(url string) string {
 	m := remoteRepoRe.FindStringSubmatch(strings.TrimSpace(url))

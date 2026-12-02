@@ -95,7 +95,7 @@ prs todo add --no-repo "reply to erik about the plan"           # in none
 prs todo                                                        # those still to do: OWNER/REPO, a tab, the text
 ```
 
-The flags go before the text. A todo's repo is where prs can later start it as a Claude session, so give it the repo the work is in, and none for anything that is not work in a repo; outside a checkout, with no flag, it goes in none. Write the todo the way the user would note it: short, lowercase, saying what to do. It shows in prs at its next refresh. The user ticks todos off, and starts one as a Claude session, in prs itself; there is no command for either.
+The flags go before the text. Give a todo the repo the work is in, and none for anything that is not work in a repo; outside a checkout, with no flag, it goes in none. Write the todo the way the user would note it: short, lowercase, saying what to do. It shows in prs at its next refresh. The user ticks todos off in prs itself; there is no command for that.
 
 While todos are off, both commands fail and say so: tell the user how to turn them on rather than noting the todo some other way. A repo that is not tracked is refused; offer to track it with `prs repos add`, and only do so if the user wants it, or note the todo with `--no-repo`.
 

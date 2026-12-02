@@ -13,20 +13,18 @@ import (
 	"github.com/viktorzetterstrom/prs/github"
 )
 
-// newTestModel is a model of the list, with its config and Claude Code's
-// directory in fresh temporary ones, and an env that fails the test on
-// anything it was not set up for (see testEnv).
+// newTestModel is a model of the list, with its config in a fresh
+// temporary folder, and an env that fails the test on anything it was not
+// set up for (see testEnv).
 func newTestModel(t *testing.T, repos []string, currentRepo string) model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	return newModel(testEnv(t), repos, currentRepo, false)
 }
 
 func newFirstRunModel(t *testing.T, repos []string, currentRepo string) model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	return newModel(testEnv(t), repos, currentRepo, true)
 }
 
@@ -94,6 +92,31 @@ func typeString(m model, s string) model {
 		m, _ = send(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
 	return m
+}
+
+// typeIn types s into the focused input the way a terminal sends it: a
+// space arrives as a space key that carries its rune.
+func typeIn(m model, s string) model {
+	for _, r := range s {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+		if r == ' ' {
+			msg.Type = tea.KeySpace
+		}
+		m, _ = send(m, msg)
+	}
+	return m
+}
+
+// lineWith is the line of view, without its styling, that has text in it.
+func lineWith(t *testing.T, view, text string) string {
+	t.Helper()
+	for _, l := range strings.Split(ansi.Strip(view), "\n") {
+		if strings.Contains(l, text) {
+			return l
+		}
+	}
+	t.Fatalf("no line with %q in:\n%s", text, view)
+	return ""
 }
 
 func TestNoReposShowsHint(t *testing.T) {

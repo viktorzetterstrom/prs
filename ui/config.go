@@ -53,13 +53,8 @@ var experiments = []experiment{
 		flag:  func(e *config.Experimental) *bool { return &e.Stacks },
 	},
 	{
-		name:  "claude sessions",
-		about: "mark prs that have a claude code session; s opens it in a ghostty tab",
-		flag:  func(e *config.Experimental) *bool { return &e.ClaudeSessions },
-	},
-	{
 		name:  "todos",
-		about: "note things to do in a repo with t; with claude sessions on, s starts one",
+		about: "note things to do with t, listed above the prs",
 		flag:  func(e *config.Experimental) *bool { return &e.Todos },
 	},
 }

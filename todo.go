@@ -61,9 +61,9 @@ func listTodos(stdout, stderr io.Writer) error {
 }
 
 // addTodo notes a todo in the repo --repo names, in none with --no-repo,
-// or else in currentRepo's, or none outside a checkout. A todo's repo is
-// where s in prs starts it as a Claude session, so it must be one of
-// tracked, which s can find, unless none is tracked, when prs falls back
+// or else in currentRepo's, or none outside a checkout. The repo must be
+// one of tracked, so a misspelt one is caught and the todo goes by the
+// name the list knows it by, unless none is tracked, when prs falls back
 // to the current directory's repo, so any may be.
 func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func() string) error {
 	fs := flag.NewFlagSet("prs todo add", flag.ContinueOnError)
@@ -92,7 +92,7 @@ func addTodo(args, tracked []string, stdout, stderr io.Writer, currentRepo func(
 	if repo != "" && len(tracked) > 0 {
 		i := slices.IndexFunc(tracked, func(r string) bool { return strings.EqualFold(r, repo) })
 		if i < 0 {
-			return fmt.Errorf("%s is not tracked, so prs could not start the todo in it; track it with `prs repos add %s`, or note it with --no-repo", repo, repo)
+			return fmt.Errorf("%s is not tracked; track it with `prs repos add %s`, or note the todo with --no-repo", repo, repo)
 		}
 		repo = tracked[i]
 	}

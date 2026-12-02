@@ -58,10 +58,9 @@ func legendLines(m model) (row, global string) {
 	return strings.TrimSpace(lines[len(lines)-2]), strings.TrimSpace(lines[len(lines)-1])
 }
 
-// todoModel has todos on, Claude sessions off, and two repos with a PR
-// each, and a todo in a/one noted three days ago. Its selectable rows are:
-// 0 the todo heading, 1 the todo, 2 heading one, 3 #1, 4 heading two, 5
-// #2.
+// todoModel has todos on, two repos with a PR each, and a todo in a/one
+// noted three days ago. Its selectable rows are: 0 the todo heading, 1
+// the todo, 2 heading one, 3 #1, 4 heading two, 5 #2.
 func todoModel(t *testing.T) model {
 	t.Helper()
 	m := newTestModel(t, []string{"a/one", "a/two"}, "")
@@ -189,7 +188,7 @@ func TestXTicksATodoOffAndBack(t *testing.T) {
 	m := todoModel(t)
 	m, _ = send(m, key("down"))
 	if row, _ := legendLines(m); row != "x done   e edit   d remove" {
-		t.Errorf("without claude sessions, a todo's row should offer x, e and d: %q", row)
+		t.Errorf("a todo's row should offer x, e and d: %q", row)
 	}
 
 	m, _ = send(m, key("x"))
@@ -310,111 +309,9 @@ func TestARefreshShowsTodosNotedElsewhere(t *testing.T) {
 	}
 }
 
-// todoSessionModel is newSessionModel with todos on too, and a todo, which
-// is selected: the rows are 0 the todo heading, 1 the todo, 2 heading one,
-// 3 #1, 4 heading two, 5 #2.
-func todoSessionModel(t *testing.T, todo config.Todo) model {
-	t.Helper()
-	m := newSessionModel(t)
-	m.experimental.Todos = true
-	m = seedTodos(t, m, todo)
-	m, _ = send(m, key("down"))
-	return m
-}
-
-func TestSStartsATodoAsAClaudeSession(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Repo: "a/two", Text: "bump the sdk", Added: time.Now()})
-	g := useGhostty(&m)
-	if row, _ := legendLines(m); row != "s start   x done   e edit   d remove" {
-		t.Errorf("with claude sessions on, a todo's row should offer s first: %q", row)
-	}
-
-	m, _ = send(m, key("s"))
-	if !strings.Contains(m.View(), `starting a claude session for "bump the sdk"`) {
-		t.Fatalf("s should say it is starting a session:\n%s", m.View())
-	}
-	m, cmd := lookUp(m)
-	if cmd == nil || len(m.sessions.started) != 1 {
-		t.Fatal("the session should start once its folder is found")
-	}
-	cmd()
-	s := m.sessions.started[0]
-	if want := []string{"/work/two: claude --session-id " + s.ID + " --name 'bump the sdk'"}; !slices.Equal(g.tabs, want) {
-		t.Errorf("s should start a session named after the todo: got %v, want %v", g.tabs, want)
-	}
-	if s.Repo != "a/two" || s.Name != "bump the sdk" || len(s.PRs) != 0 {
-		t.Errorf("the session should be new work in a/two: %+v", s)
-	}
-	if saved := savedTodos(t); len(saved) != 0 {
-		t.Fatalf("the session should take the todo's place: %+v", saved)
-	}
-	if row, ok := m.selectedRow(); !ok || row.session == nil || row.session.ID != s.ID {
-		t.Fatalf("the cursor should follow it to the session's row, got %+v", row)
-	}
-	inOrder(t, m.View(), "nothing to do", "\n  two\n", "bump the sdk", "[#2]")
-	if !hasSessionRow(m.View(), "bump the sdk", sessionMark) {
-		t.Fatalf("the todo should now be a session in two:\n%s", ansi.Strip(m.View()))
-	}
-}
-
-func TestSOnATodoWithoutACheckoutKeepsIt(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Repo: "a/one", Text: "bump the sdk", Added: time.Now()})
-	g := useGhostty(&m)
-	m, _ = send(m, key("s"))
-	m, cmd := lookUp(m)
-	if cmd != nil || g.calls() != 0 || len(m.sessions.started) != 0 || !strings.Contains(m.View(), "found no checkout of a/one on this machine") {
-		t.Fatalf("with no checkout, s should only say so:\n%s", m.View())
-	}
-	if saved := savedTodos(t); len(saved) != 1 {
-		t.Fatalf("the todo should stay: %+v", saved)
-	}
-}
-
-func TestSOnADoneTodoOnlyExplainsItself(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Repo: "a/two", Text: "bump the sdk", Added: time.Now(), Done: time.Now()})
-	if row, _ := legendLines(m); strings.Contains(row, "s start") {
-		t.Errorf("a done todo should not offer s: %q", row)
-	}
-	m, cmd := send(m, key("s"))
-	if cmd != nil || !strings.Contains(m.View(), `"bump the sdk" is done, x takes it up again`) {
-		t.Fatalf("s on a done todo should only explain itself:\n%s", m.View())
-	}
-}
-
-func TestSOnATodoInNoRepoOnlyExplainsItself(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Text: "reply to erik", Added: time.Now()})
-	if row, _ := legendLines(m); strings.Contains(row, "s start") {
-		t.Errorf("a todo in no repo should not offer s: %q", row)
-	}
-	m, cmd := send(m, key("s"))
-	if cmd != nil || !strings.Contains(m.View(), `"reply to erik" is in no repo to start a session in; e and tab give it one`) {
-		t.Fatalf("s on a todo in no repo should only explain itself:\n%s", m.View())
-	}
-}
-
-func TestSOnATodoNeedsClaudeSessions(t *testing.T) {
-	m := todoModel(t)
-	m, _ = send(m, key("down"))
-	m, cmd := send(m, key("s"))
-	if cmd != nil || m.notice != "" || len(savedTodos(t)) != 1 {
-		t.Fatal("without claude sessions, s on a todo should do nothing")
-	}
-}
-
-func TestNOnATodoStartsNewWorkInItsRepo(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Repo: "a/two", Text: "bump the sdk", Added: time.Now()})
-	m, _ = send(m, key("n"))
-	if m.mode != modeNewSession || m.sessions.prompt.repo != "a/two" || m.sessions.prompt.todo != "" {
-		t.Fatalf("n on a todo should start new work in its repo, not the todo: %+v", m.sessions.prompt)
-	}
-}
-
 func TestTheGlobalKeysStayPutOnEveryRow(t *testing.T) {
-	m := todoSessionModel(t, config.Todo{ID: "t1", Repo: "a/two", Text: "bump the sdk", Added: time.Now()})
-	m.sessions.started = []config.Session{{ID: savedID, Repo: "a/one", Name: "fix login", Dir: "/work/one", Started: time.Now()}}
-	m.syncList()
-	m, _ = send(m, key("home"))
-	want := "←/→ switch   ↑/↓ move   t todo   n repo   r refresh   c config"
+	m := todoModel(t)
+	want := "←/→ switch   ↑/↓ move   t todo   r refresh   c config"
 	rows := map[string]bool{}
 	for range m.cur().selectable {
 		row, global := legendLines(m)
@@ -424,7 +321,7 @@ func TestTheGlobalKeysStayPutOnEveryRow(t *testing.T) {
 		rows[row] = true
 		m, _ = send(m, key("down"))
 	}
-	for _, row := range []string{"", "s start   x done   e edit   d remove", "o open", "s open   d remove", "enter copy   o open   s claude   N pr"} {
+	for _, row := range []string{"", "x done   e edit   d remove", "o open", "enter copy   o open"} {
 		if !rows[row] {
 			t.Errorf("expected a row with the keys %q, got %v", row, rows)
 		}

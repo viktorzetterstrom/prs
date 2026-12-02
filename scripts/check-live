@@ -1,9 +1,7 @@
 #!/bin/sh
-# check-live runs the tests that check prs against the real tools on this
-# machine: Claude Code's session list and transcripts, Ghostty's
-# AppleScript dictionary, and GitHub for the repos you track. Run it after
-# updating Claude Code or Ghostty. They only read and ask; they change
-# nothing. Arguments go to go test, such as -v to see what they found.
+# check-live runs the tests that check prs against GitHub, for the repos
+# you track. They only read and ask; they change nothing. Arguments go to
+# go test, such as -v to see what they found.
 set -eu
 cd "$(dirname "$0")/.."
 PRS_LIVE=1 go test -count=1 -run Live "$@" ./...

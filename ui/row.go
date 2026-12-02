@@ -149,7 +149,7 @@ func stackLabel(layers []github.PR) (statusLabel, bool) {
 // rowLayout is shared by every PR row so the status labels line up in one
 // column. labelCol is where that column starts, counted from the first cell
 // after the row's 4-cell prefix (4 spaces of padding, or 2 spaces + "➤ ").
-// labelWidth is the widest label, so session tags line up in a column after
+// labelWidth is the widest label, so todos' tags line up in a column after
 // the labels. Titles are cut to end before labelCol only when truncate is
 // set.
 type rowLayout struct {
@@ -158,7 +158,7 @@ type rowLayout struct {
 	truncate   bool
 }
 
-// tagCol is where session tags start: after the widest label, or in the
+// tagCol is where todos' tags start: after the widest label, or in the
 // label column when no row has a label.
 func (l rowLayout) tagCol() int {
 	if l.labelWidth == 0 {
@@ -176,9 +176,8 @@ const labelGap = 2
 // truncated to meet it. 1 trailing cell is left as breathing room. A width of
 // zero (unknown) never truncates. Stack headers, and the indent of stack
 // layers, count towards the longest row, and so do others, the text of
-// other rows that share the columns, such as the titles of sessions started
-// with n. tagWidth is the widest session tag, which also needs room after
-// the labels.
+// other rows that share the columns, such as todos. tagWidth is the widest
+// todo's tag, which also needs room after the labels.
 func newRowLayout(prs []github.PR, width, tagWidth int, others ...string) rowLayout {
 	longest, widestLabel := 0, 0
 	fit := func(rowWidth int, l statusLabel, hasLabel bool) {
@@ -246,10 +245,9 @@ func selectable(str string, selected bool) string {
 }
 
 // renderPR draws one PR line: size, number, title, then its status label in
-// the shared column and its session tag in the column after. The title is
-// truncated to end before the label column. indent goes in front:
-// stackIndent for a layer of a stack, otherwise "".
-func renderPR(pr github.PR, indent string, selected bool, layout rowLayout, tag sessionTag) string {
+// the shared column. The title is truncated to end before the label column.
+// indent goes in front: stackIndent for a layer of a stack, otherwise "".
+func renderPR(pr github.PR, indent string, selected bool, layout rowLayout) string {
 	leadText, lead := prLead(pr)
 	leadText = indent + leadText
 	lead += ansi.StringWidth(indent)
@@ -257,12 +255,19 @@ func renderPR(pr github.PR, indent string, selected bool, layout rowLayout, tag 
 	str := leadText + title
 	width := lead + ansi.StringWidth(title)
 	l, ok := statusLabels[pr.Status()]
-	return selectable(labelAndTag(str, width, l, ok, tag, layout), selected)
+	return selectable(labelAndTag(str, width, l, ok, rowTag{}, layout), selected)
+}
+
+// rowTag is what a row shows in the column after the status labels: a
+// todo's tag, such as "todo 3d". The zero value shows nothing.
+type rowTag struct {
+	text  string
+	style lipgloss.Style
 }
 
 // labelAndTag ends a row that is width cells wide with its label, if it
-// has one, in the shared column, and its session tag in the column after.
-func labelAndTag(str string, width int, l statusLabel, hasLabel bool, tag sessionTag, layout rowLayout) string {
+// has one, in the shared column, and its tag in the column after.
+func labelAndTag(str string, width int, l statusLabel, hasLabel bool, tag rowTag, layout rowLayout) string {
 	if hasLabel {
 		str += labelAfter(width, l, layout)
 		width = max(width+labelGap, layout.labelCol) + ansi.StringWidth(l.text)
@@ -274,13 +279,13 @@ func labelAndTag(str string, width int, l statusLabel, hasLabel bool, tag sessio
 }
 
 // renderStackHeader draws the row above a stack's layers: their combined
-// size, how many PRs the stack has, the stack's label in the shared column,
-// and the session tag of the stack, which its layers go without.
-func renderStackHeader(layers []github.PR, selected bool, layout rowLayout, tag sessionTag) string {
+// size, how many PRs the stack has, and the stack's label in the shared
+// column.
+func renderStackHeader(layers []github.PR, selected bool, layout rowLayout) string {
 	stats, text := stackHeading(layers)
 	lead := ansi.StringWidth(stats) + 1
 	text = fitTitle(text, layout.labelCol-labelGap-lead, layout)
 	str := statsStyle.Render(stats) + " " + text
 	l, ok := stackLabel(layers)
-	return selectable(labelAndTag(str, lead+ansi.StringWidth(text), l, ok, tag, layout), selected)
+	return selectable(labelAndTag(str, lead+ansi.StringWidth(text), l, ok, rowTag{}, layout), selected)
 }

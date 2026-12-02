@@ -251,7 +251,6 @@ func TestLeavingConfigAfterChangeRefetches(t *testing.T) {
 func newDemoModel(t *testing.T, repos []string, currentRepo string, firstRun bool) model {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	return newModel(demoEnv(), repos, currentRepo, firstRun)
 }
 

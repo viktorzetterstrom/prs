@@ -26,11 +26,7 @@ type Experimental struct {
 	// Stacks asks GitHub which stack each open PR belongs to, and shows
 	// the layers of a stack together with each one's position.
 	Stacks bool `json:"stacks,omitempty"`
-	// ClaudeSessions marks PRs that have a Claude Code session, and lets s
-	// open that session.
-	ClaudeSessions bool `json:"claudeSessions,omitempty"`
-	// Todos lists things to do in each repo, which t notes and, with
-	// ClaudeSessions on, s starts as a Claude session.
+	// Todos lists things to do, in a repo or in none, which t notes.
 	Todos bool `json:"todos,omitempty"`
 }
 
