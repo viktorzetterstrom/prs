@@ -32,10 +32,10 @@ func savedTodos(t *testing.T) []config.Todo {
 	return todos
 }
 
-// tagOf is the end of the line with text, where a todo's tag is.
-func tagOf(t *testing.T, m model, text string) string {
-	t.Helper()
-	return strings.TrimRight(lineWith(t, m.View(), text), " ")
+// todoDone reports whether the todo with id is done in m's list.
+func todoDone(m model, id string) bool {
+	i := slices.IndexFunc(m.todos.list, func(t config.Todo) bool { return t.ID == id })
+	return i >= 0 && !m.todos.list[i].Done.IsZero()
 }
 
 // inOrder fails the test unless view has each of parts, in that order.
@@ -74,7 +74,7 @@ func todoModel(t *testing.T) model {
 
 func TestTodosAreListedAtTheTop(t *testing.T) {
 	m := todoModel(t)
-	inOrder(t, m.View(), "➤ todo\n", "One  bump the sdk", "todo 3d", "\n  one\n", "[#1]", "\n  two\n", "[#2]")
+	inOrder(t, m.View(), "➤ todo\n", "One  bump the sdk\n", "\n  one\n", "[#1]", "\n  two\n", "[#2]")
 	if row, _ := legendLines(m); row != "t todo" {
 		t.Errorf("the todo heading should offer t: %q", row)
 	}
@@ -142,7 +142,7 @@ func TestTWorksOnlyInTheTodoSection(t *testing.T) {
 	if td, ok := m.selectedTodo(); !ok || td.ID != saved[1].ID {
 		t.Errorf("the cursor should move to the new todo, got %+v", td)
 	}
-	inOrder(t, m.View(), "todo\n", "bump the sdk", "two  reply to erik", " todo\n", "\n  one\n")
+	inOrder(t, m.View(), "todo\n", "bump the sdk", "two  reply to erik\n", "\n  one\n")
 }
 
 func TestTOnTheTodoHeadingNotesOneInNoRepo(t *testing.T) {
@@ -207,7 +207,7 @@ func TestXTicksATodoOffAndBack(t *testing.T) {
 	if saved := savedTodos(t); len(saved) != 1 || saved[0].Done.IsZero() {
 		t.Fatalf("x should tick the todo off: %+v", saved)
 	}
-	if td, ok := m.selectedTodo(); !ok || td.ID != "old" || !strings.HasSuffix(tagOf(t, m, "bump the sdk"), "done") {
+	if td, ok := m.selectedTodo(); !ok || td.ID != "old" || td.Done.IsZero() {
 		t.Fatalf("a todo done today should stay where it was, as done:\n%s", m.View())
 	}
 	if row, _ := legendLines(m); row != "t todo   x reopen   e edit   d remove" {
@@ -215,7 +215,7 @@ func TestXTicksATodoOffAndBack(t *testing.T) {
 	}
 
 	m, _ = send(m, key("x"))
-	if saved := savedTodos(t); !saved[0].Done.IsZero() || !strings.HasSuffix(tagOf(t, m, "bump the sdk"), "todo 3d") {
+	if saved := savedTodos(t); !saved[0].Done.IsZero() || todoDone(m, "old") {
 		t.Fatalf("x again should take it up again: %+v", saved)
 	}
 }
@@ -316,7 +316,7 @@ func TestARefreshShowsTodosNotedElsewhere(t *testing.T) {
 	if m, _ = send(m, m.fetchTodos()()); !strings.Contains(m.View(), "noted by claude") {
 		t.Fatalf("a fresh read should show the other todo:\n%s", m.View())
 	}
-	if !strings.HasSuffix(tagOf(t, m, "bump the sdk"), "done") {
+	if !todoDone(m, "old") {
 		t.Error("and keep the change made here")
 	}
 }
@@ -336,23 +336,6 @@ func TestTheGlobalKeysStayPutOnEveryRow(t *testing.T) {
 	for _, row := range []string{"t todo", "t todo   x done   e edit   d remove", "enter copy   o open"} {
 		if !rows[row] {
 			t.Errorf("expected a row with the keys %q, got %v", row, rows)
-		}
-	}
-}
-
-func TestTodoTags(t *testing.T) {
-	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
-	for _, c := range []struct {
-		added, done time.Time
-		want        string
-	}{
-		{added: now.Add(-8 * time.Hour), want: "todo"},
-		{added: time.Date(2026, 11, 30, 23, 0, 0, 0, time.Local), want: "todo 1d"},
-		{added: now.AddDate(0, 0, -12), want: "todo 12d"},
-		{added: now.AddDate(0, 0, -12), done: now, want: "done"},
-	} {
-		if got := todoTag(config.Todo{Added: c.added, Done: c.done}, now).text; got != c.want {
-			t.Errorf("todo added %v, done %v: tag %q, want %q", c.added, c.done, got, c.want)
 		}
 	}
 }

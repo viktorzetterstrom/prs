@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
@@ -821,16 +820,14 @@ func (m model) renderRows() string {
 	// so the label column does not shift while scrolling.
 	v := m.cur()
 	var titles []string
-	widestTag := 0
-	now, repoWidth := time.Now(), todoRepoWidth(v.rows)
+	repoWidth := todoRepoWidth(v.rows)
 	for _, row := range v.rows {
 		if row.todo != nil {
 			_, lead := todoLead(*row.todo, repoWidth)
 			titles = append(titles, strings.Repeat(" ", lead)+row.todo.Text)
-			widestTag = max(widestTag, ansi.StringWidth(todoTag(*row.todo, now).text))
 		}
 	}
-	layout := newRowLayout(v.ordered, m.width, widestTag, titles...)
+	layout := newRowLayout(v.ordered, m.width, titles...)
 	lines := make([]string, len(v.rows))
 	selectedLine := 0
 	if v.cursor < len(v.selectable) {
@@ -852,7 +849,7 @@ func (m model) renderRows() string {
 		case row.stack != nil:
 			lines[i] = renderStackHeader(row.stack, selected, layout)
 		case row.todo != nil:
-			lines[i] = renderTodoRow(*row.todo, repoWidth, now, selected, layout)
+			lines[i] = renderTodoRow(*row.todo, repoWidth, selected, layout)
 		default:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout)
 		}

@@ -59,14 +59,11 @@ type todoSection struct {
 	note    string
 }
 
-// Todo rows: the tag after a todo still to do takes the attention yellow,
-// as it is waiting on you, and one done is dimmed, with a green tag. The
-// repo a todo is in goes before it, grey, like a stack layer's position.
+// Todo rows: a todo done is dimmed, and the repo a todo is in goes before
+// it, grey, like a stack layer's position.
 var (
-	todoTagStyle     = lipgloss.NewStyle().Foreground(ghAttention)
-	todoDoneTagStyle = lipgloss.NewStyle().Foreground(ghSuccess)
-	todoDoneStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	todoRepoStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	todoDoneStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	todoRepoStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
 )
 
 // newTodosState is what the feature starts with: the todos in e's
@@ -138,28 +135,6 @@ func sameDay(a, b time.Time) bool {
 	return ay == by && am == bm && ad == bd
 }
 
-// daysSince is how many days here have begun since t: 0 on the day itself.
-func daysSince(t, now time.Time) int {
-	midnight := func(t time.Time) time.Time {
-		y, m, d := t.Local().Date()
-		return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-	}
-	// Rounded, as a day that changes the clock is not 24 hours long.
-	return int(midnight(now).Sub(midnight(t)).Hours()/24 + 0.5)
-}
-
-// todoTag is what a todo's row shows in the column after the status
-// labels: todo, with how many days it has waited once it has, or done.
-func todoTag(t config.Todo, now time.Time) rowTag {
-	if !t.Done.IsZero() {
-		return rowTag{"done", todoDoneTagStyle}
-	}
-	if days := daysSince(t.Added, now); days > 0 {
-		return rowTag{fmt.Sprintf("todo %dd", days), todoTagStyle}
-	}
-	return rowTag{"todo", todoTagStyle}
-}
-
 // todoRepoWidth is the width of the repo column in front of the todos in
 // rows: the widest short name among them, or 0, for no column, when none
 // has a repo.
@@ -186,16 +161,14 @@ func todoLead(t config.Todo, repoWidth int) (lead string, width int) {
 }
 
 // renderTodoRow draws a todo after its repo: its text, cut like a PR's
-// title to end before the label column, and its tag in the column after
-// the labels. A todo that is done is dimmed.
-func renderTodoRow(t config.Todo, repoWidth int, now time.Time, selected bool, layout rowLayout) string {
+// title to end before the label column. A todo that is done is dimmed.
+func renderTodoRow(t config.Todo, repoWidth int, selected bool, layout rowLayout) string {
 	lead, leadWidth := todoLead(t, repoWidth)
 	title := fitTitle(t.Text, layout.labelCol-labelGap-leadWidth, layout)
-	width := leadWidth + ansi.StringWidth(title)
 	if !t.Done.IsZero() {
 		title = todoDoneStyle.Render(title)
 	}
-	return selectable(labelAndTag(lead+title, width, statusLabel{}, false, todoTag(t, now), layout), selected)
+	return selectable(lead+title, selected)
 }
 
 // selectedTodo is the todo under the cursor.
