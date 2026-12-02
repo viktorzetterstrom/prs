@@ -11,11 +11,16 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/viktorzetterstrom/prs/config"
 	"github.com/viktorzetterstrom/prs/github"
 )
 
 const refreshInterval = 30 * time.Second
+
+// ruleIndent is how far in the rule under the todo section starts: as far
+// as the headings.
+const ruleIndent = 2
 
 var (
 	itemStyle         = lipgloss.NewStyle().PaddingLeft(4)
@@ -31,6 +36,7 @@ var (
 	titleStyle        = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("255")).Background(lipgloss.Color("33")).Bold(true)
 	tabStyle          = lipgloss.NewStyle().PaddingLeft(1).PaddingRight(1).Foreground(lipgloss.Color("245"))
 	sectionStyle      = lipgloss.NewStyle().PaddingLeft(2).Foreground(lipgloss.Color("245")).Bold(true)
+	ruleStyle         = lipgloss.NewStyle().PaddingLeft(ruleIndent).Foreground(lipgloss.Color("240"))
 	// selectedHeadingStyle is the todo section's heading, selected. Its
 	// arrow takes the padding, so the name stays where it was.
 	selectedHeadingStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("255")).Bold(true)
@@ -59,6 +65,9 @@ type listRow struct {
 	empty  bool
 	note   string
 	spacer bool
+	// rule is the line under the todo section, which sets the todos apart
+	// from the repos and their PRs.
+	rule bool
 }
 
 // owned reports whether a feature owns the row, which then has no PR, Slack
@@ -285,8 +294,8 @@ type syncOptions struct {
 
 func (m model) syncOptions(t tab) syncOptions { return m.featureRows(t) }
 
-// sync regroups the fetched PRs by repo, below the todo section if there
-// is one. With several repos tracked each repo gets a heading (in tracked
+// sync regroups the fetched PRs by repo, below the todo section and a
+// rule if there is one. With several repos tracked each repo gets a heading (in tracked
 // order) and repos with nothing to show say so; with one repo the list is
 // flat. Within either, a stack's layers are gathered under a header row
 // (see groupStacks). The cursor is clamped to the new length.
@@ -301,7 +310,7 @@ func (v *tabView) sync(repos []string, opts syncOptions) {
 			v.rows = append(v.rows, listRow{note: t.note})
 		}
 		v.addTodos(t.todos)
-		v.rows = append(v.rows, listRow{spacer: true})
+		v.rows = append(v.rows, listRow{rule: true})
 	}
 
 	if len(repos) <= 1 {
@@ -833,10 +842,11 @@ func (m model) renderRows() string {
 	if v.cursor < len(v.selectable) {
 		selectedLine = v.selectable[v.cursor]
 	}
+	widest := 0
 	for i, row := range v.rows {
 		selected := i == selectedLine && len(v.selectable) > 0
 		switch {
-		case row.spacer:
+		case row.spacer, row.rule:
 			lines[i] = ""
 		case row.heading != "" && selected:
 			lines[i] = selectedHeadingStyle.Render("➤ " + row.heading)
@@ -853,6 +863,14 @@ func (m model) renderRows() string {
 		default:
 			lines[i] = renderPR(v.ordered[row.prIndex], row.indent, selected, layout)
 		}
+		widest = max(widest, ansi.StringWidth(lines[i]))
+	}
+	// The rule runs from the headings' indent to the end of the widest row,
+	// all of them, so it keeps its length while the list scrolls.
+	for i, row := range v.rows {
+		if row.rule {
+			lines[i] = ruleStyle.Render(strings.Repeat("─", max(0, widest-ruleIndent)))
+		}
 	}
 
 	window := m.windowHeight()
@@ -865,8 +883,8 @@ func (m model) renderRows() string {
 		if start > 0 && (v.rows[start-1].heading != "" || v.rows[start-1].stack != nil) {
 			start--
 		}
-		// And never open on the spacer above a heading.
-		if start < len(v.rows) && v.rows[start].spacer {
+		// And never open on the spacer above a heading, or the rule.
+		if start < len(v.rows) && (v.rows[start].spacer || v.rows[start].rule) {
 			start++
 		}
 	}

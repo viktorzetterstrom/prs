@@ -74,15 +74,18 @@ func todoModel(t *testing.T) model {
 
 func TestTodosAreListedAtTheTop(t *testing.T) {
 	m := todoModel(t)
-	inOrder(t, m.View(), "➤ todo\n", "One  bump the sdk\n", "\n  one\n", "[#1]", "\n  two\n", "[#2]")
+	inOrder(t, m.View(), "➤ todo\n", "One  bump the sdk\n", "  ─", "─\n  one\n", "[#1]", "\n  two\n", "[#2]")
+	if rule := lineWith(t, m.View(), "─"); rule != "  "+strings.Repeat("─", len("    (+0/-0) [#1] In one")-2) {
+		t.Errorf("a rule as wide as the widest row should set the todos apart: %q", rule)
+	}
 	if row, _ := legendLines(m); row != "t todo" {
 		t.Errorf("the todo heading should offer t: %q", row)
 	}
 
 	m.experimental.Todos = false
 	m.syncList()
-	if v := ansi.Strip(m.View()); strings.Contains(v, "todo") {
-		t.Fatalf("with todos off they should not show:\n%s", v)
+	if v := ansi.Strip(m.View()); strings.Contains(v, "todo") || strings.Contains(v, "─") {
+		t.Fatalf("with todos off they should not show, nor their rule:\n%s", v)
 	}
 	if m, _ = send(m, key("t")); m.mode != modeList {
 		t.Error("with todos off t should do nothing")
@@ -100,7 +103,7 @@ func TestAnEmptyTodoSectionStillShows(t *testing.T) {
 	m, cmd := send(m, key("right"))
 	refresh, _ := runForRefresh(cmd)
 	m, _ = send(m, refresh)
-	if v := ansi.Strip(m.View()); strings.Contains(v, "todo\n") || !strings.Contains(v, "nothing merged or closed") {
+	if v := ansi.Strip(m.View()); strings.Contains(v, "todo\n") || strings.Contains(v, "─") || !strings.Contains(v, "nothing merged or closed") {
 		t.Fatalf("the history tab should have no todo section with no todo done:\n%s", v)
 	}
 	if row, _ := legendLines(m); row != "" {
