@@ -124,6 +124,21 @@ func TestShortRepoAndSlackFormat(t *testing.T) {
 	}
 }
 
+func TestStackURL(t *testing.T) {
+	pr := PR{Number: 42, URL: "https://github.com/Sanalabs/sierra-config/pull/42"}
+	if got := pr.StackURL(); got != "" {
+		t.Errorf("a PR outside a stack has no stack page, got %q", got)
+	}
+	pr.Stack = &Stack{Number: 7, Size: 3, Position: 2, Base: "main"}
+	if got, want := pr.StackURL(), "https://github.com/Sanalabs/sierra-config/stack/7"; got != want {
+		t.Errorf("StackURL = %q, want %q", got, want)
+	}
+	pr.URL = "u42"
+	if got := pr.StackURL(); got != "u42" {
+		t.Errorf("a link without /pull/ should fall back to the PR's, got %q", got)
+	}
+}
+
 func TestFormatStackForSlack(t *testing.T) {
 	stack := func(pos int) *Stack { return &Stack{Number: 7, Size: 3, Position: pos, Base: "main"} }
 	layers := []PR{

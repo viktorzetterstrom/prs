@@ -408,15 +408,15 @@ func (m model) selectedSlack() (string, bool) {
 	return m.cur().ordered[row.prIndex].FormatForSlack(), true
 }
 
-// selectedURL is what o opens: the selected PR, or on a stack's header its
-// bottom layer, where review starts, as every layer's page maps the stack.
+// selectedURL is what o opens: the selected PR, or on a stack's header the
+// stack's own page, which shows every layer, not only the user's.
 func (m model) selectedURL() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {
 	case !ok || row.owned():
 		return "", false
 	case row.stack != nil:
-		return row.stack[0].URL, true
+		return row.stack[0].StackURL(), true
 	}
 	return m.cur().ordered[row.prIndex].URL, true
 }

@@ -442,6 +442,22 @@ func (pr PR) StackTag() string {
 	return fmt.Sprintf("%d.", pr.Stack.Position)
 }
 
+// StackURL is the web page of the PR's stack, which shows every layer, or
+// "" when it is not in one. GitHub gives no link for it, but its docs put
+// it at the repository's /stack/NUMBER, so it is made from the PR's own
+// link, which keeps the host and the repo's spelling. A link without the
+// usual /pull/ gives the PR's own page instead.
+func (pr PR) StackURL() string {
+	if pr.Stack == nil {
+		return ""
+	}
+	i := strings.LastIndex(pr.URL, "/pull/")
+	if i < 0 {
+		return pr.URL
+	}
+	return fmt.Sprintf("%s/stack/%d", pr.URL[:i], pr.Stack.Number)
+}
+
 // CIStatus folds CheckState into FAILURE / PENDING / SUCCESS / "". Empty
 // means no checks ran.
 func (pr PR) CIStatus() string {

@@ -606,6 +606,32 @@ func TestStackLayersAreGatheredUnderAHeader(t *testing.T) {
 	}
 }
 
+func TestOpenOnStackHeaderOpensTheStackPage(t *testing.T) {
+	m := newTestModel(t, []string{"a/one"}, "")
+	opened := stubBrowser(&m)
+	bottom, top := stackLayer(5, 1, "Bottom"), stackLayer(6, 2, "Top")
+	bottom.URL = "https://github.com/a/one/pull/5"
+	top.URL = "https://github.com/a/one/pull/6"
+	m, _ = send(m, refreshMsg{prs: []github.PR{top, bottom}})
+
+	// The header opens the stack's own page.
+	_, cmd := send(m, key("o"))
+	if cmd == nil {
+		t.Fatal("o on the stack header should open something")
+	}
+	cmd()
+	if got, want := opened(), "https://github.com/a/one/stack/7"; got != want {
+		t.Fatalf("o on the header opened %q, want %q", got, want)
+	}
+
+	// A layer still opens its own PR.
+	_, cmd = send(m, key("down"), key("down"), key("o"))
+	cmd()
+	if got := opened(); got != top.URL {
+		t.Fatalf("o on the top layer opened %q, want %q", got, top.URL)
+	}
+}
+
 func TestStackHeaderShowsWhatMostNeedsAttention(t *testing.T) {
 	layer := func(n int, review, checks string, draft bool) github.PR {
 		pr := stackLayer(n, n, "Layer")

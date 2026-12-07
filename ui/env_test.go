@@ -60,3 +60,14 @@ func stubClipboard(m *model, err error) func() string {
 	}
 	return func() string { return last }
 }
+
+// stubBrowser gives m a browser that opens nothing. The returned func
+// reports the last URL it was asked to open.
+func stubBrowser(m *model) func() string {
+	var last string
+	m.env.browse = func(url string) error {
+		last = url
+		return nil
+	}
+	return func() string { return last }
+}
