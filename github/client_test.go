@@ -112,7 +112,7 @@ func TestShortRepoAndSlackFormat(t *testing.T) {
 	}
 
 	pr.Stack = &Stack{Number: 7, Size: 3, Position: 2, Base: "main"}
-	if got, want := pr.FormatForSlack(), "2. `(+1/-2)` [#42](u) Fix thing"; got != want {
+	if got, want := pr.FormatForSlack(), "\u200b2. `(+1/-2)` [#42](u) Fix thing"; got != want {
 		t.Errorf("stacked slack = %q, want %q", got, want)
 	}
 }
@@ -138,9 +138,11 @@ func TestFormatStackForSlack(t *testing.T) {
 		{Number: 5, Title: "Bottom", Additions: 10, Deletions: 1, URL: "u5", Stack: stack(1)},
 		{Number: 6, Title: "Middle", Additions: 20, Deletions: 2, URL: "u6", Stack: stack(2)},
 	}
+	// Each layer starts with a zero-width space, or Slack would make a
+	// list of them, with a gap between it and the heading.
 	want := "`(+30/-3)` Stack of 3\n" +
-		"1. `(+10/-1)` [#5](u5) Bottom\n" +
-		"2. `(+20/-2)` [#6](u6) Middle"
+		"\u200b1. `(+10/-1)` [#5](u5) Bottom\n" +
+		"\u200b2. `(+20/-2)` [#6](u6) Middle"
 	if got := FormatStackForSlack(layers); got != want {
 		t.Errorf("stack slack =\n%s\nwant\n%s", got, want)
 	}

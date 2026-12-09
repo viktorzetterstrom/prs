@@ -381,11 +381,11 @@ func ValidRepo(s string) bool {
 // link text is the bare PR number; the URL already identifies the repo. The
 // link sits before the title rather than at the end, because a pasted line
 // ending in "#123" makes Slack pop up its channel autocomplete. A layer of a
-// stack starts with its StackTag.
+// stack starts with its StackTag, behind a noList.
 func (pr PR) FormatForSlack() string {
 	tag := ""
 	if t := pr.StackTag(); t != "" {
-		tag = t + " "
+		tag = noList + t + " "
 	}
 	return fmt.Sprintf("%s`(+%d/-%d)` [#%d](%s) %s",
 		tag,
@@ -395,6 +395,13 @@ func (pr PR) FormatForSlack() string {
 		pr.URL,
 		pr.Title)
 }
+
+// noList is a zero-width space, which a layer's Slack line starts with.
+// Slack turns pasted lines that start with "1. " into a numbered list of
+// its own, set apart from the line above by a gap, so a stack's header
+// stood clear of its layers. Behind a character that cannot be seen, the
+// position reads the same and Slack leaves the line as it is.
+const noList = "\u200b"
 
 // StackSize adds up the additions and deletions of layers.
 func StackSize(layers []PR) (additions, deletions int) {
@@ -414,7 +421,7 @@ func StackTitle(layers []PR) string {
 // FormatStackForSlack renders layers of one stack, bottom first, the way the
 // list shows them: a heading line with the layers' combined size and
 // StackTitle, then each layer's own Slack line, which starts with its
-// position, so they read as a numbered list.
+// position, so they read as a numbered list right below the heading.
 func FormatStackForSlack(layers []PR) string {
 	add, del := StackSize(layers)
 	lines := []string{fmt.Sprintf("`(+%d/-%d)` %s", add, del, StackTitle(layers))}

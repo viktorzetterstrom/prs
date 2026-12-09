@@ -126,7 +126,7 @@ func TestJSONHasStackOnlyForLayers(t *testing.T) {
 	if s := got.PRs[0].Stack; s == nil || *s != want {
 		t.Errorf("layer stack = %+v, want %+v", s, want)
 	}
-	if !strings.HasPrefix(got.PRs[0].Slack, "2. `(+") {
+	if !strings.HasPrefix(got.PRs[0].Slack, "\u200b2. `(+") {
 		t.Errorf("a layer's Slack line should carry its position: %q", got.PRs[0].Slack)
 	}
 	if got.PRs[1].Stack != nil {

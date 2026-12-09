@@ -63,14 +63,14 @@ A PR that is a layer of a GitHub stack also has a `stack` field, and its `slack`
 
 ```json
 "stack": { "number": 7, "size": 3, "position": 2, "base": "main" },
-"slack": "2. `(+120/-8)` [#156](https://github.com/owner/platform/pull/156) Retry failed webhooks from the queue"
+"slack": "\u200b2. `(+120/-8)` [#156](https://github.com/owner/platform/pull/156) Retry failed webhooks from the queue"
 ```
 
 - `position`: the PR's layer. 1 is the bottom, the one that targets `base`; each layer above targets the branch of the one below. Layers are reviewed and merged from the bottom up, and merging a layer merges every layer below it.
 - `size`: how many PRs the stack has. Layers the user did not author are counted but are not in `prs`.
 - `number`: identifies the stack within its repo; layers with the same `repo` and `number` belong together.
 
-To post a stack, give its layers' `slack` lines bottom first.
+To post a stack, give its layers' `slack` lines bottom first. Each starts with a zero-width space, `\u200b`, which cannot be seen; keep it, as it stops Slack from turning the layers into a list of its own.
 
 ## Tracked repos
 
