@@ -81,8 +81,7 @@ type rowEntry struct {
 
 // groupStacks lays prs out for the list. Each PR stays where it is, except
 // that the layers of a stack are gathered where the first of them appears,
-// bottom layer first: the order they are reviewed and merged in. PRs carry
-// a stack only when stack support is on, so otherwise nothing moves.
+// bottom layer first: the order they are reviewed and merged in.
 func groupStacks(prs []github.PR) []rowEntry {
 	type key struct {
 		repo   string

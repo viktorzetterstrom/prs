@@ -45,7 +45,7 @@ func TestRemoteRepoRegex(t *testing.T) {
 }
 
 func TestGetPRsDemoMergesAndSortsAcrossRepos(t *testing.T) {
-	prs, errs := DemoPRs(DemoRepos, Options{})
+	prs, errs := DemoPRs(DemoRepos)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %v", errs)
 	}
@@ -68,21 +68,14 @@ func TestGetPRsDemoMergesAndSortsAcrossRepos(t *testing.T) {
 	}
 }
 
-func TestDemoStackOnlyWhenAskedFor(t *testing.T) {
-	layers := func(opts Options) []PR {
-		prs, _ := DemoPRs(DemoRepos, opts)
-		var out []PR
-		for _, pr := range prs {
-			if pr.Stack != nil {
-				out = append(out, pr)
-			}
+func TestDemoHasOneStack(t *testing.T) {
+	prs, _ := DemoPRs(DemoRepos)
+	var got []PR
+	for _, pr := range prs {
+		if pr.Stack != nil {
+			got = append(got, pr)
 		}
-		return out
 	}
-	if got := layers(Options{}); len(got) != 0 {
-		t.Fatalf("without Options.Stacks no PR should carry a stack, got %d", len(got))
-	}
-	got := layers(Options{Stacks: true})
 	if len(got) != 3 {
 		t.Fatalf("expected the 3 layers of the demo stack, got %d", len(got))
 	}
@@ -93,7 +86,7 @@ func TestDemoStackOnlyWhenAskedFor(t *testing.T) {
 	}
 }
 
-func TestStackFieldsAreOnlyQueriedWhenAskedFor(t *testing.T) {
+func TestStackFieldsAreOnlyInTheQueryThatAsksForThem(t *testing.T) {
 	if q := buildPRQuery(false); strings.Contains(q, "stack") || strings.Contains(q, "%!") {
 		t.Errorf("query without stacks should not mention them:\n%s", q)
 	}
@@ -103,7 +96,7 @@ func TestStackFieldsAreOnlyQueriedWhenAskedFor(t *testing.T) {
 }
 
 func TestGetPRsNoRepos(t *testing.T) {
-	prs, errs := GetPRs(nil, Options{})
+	prs, errs := GetPRs(nil)
 	if len(prs) != 0 || len(errs) != 0 {
 		t.Fatalf("expected empty result, got %v / %v", prs, errs)
 	}

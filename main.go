@@ -125,7 +125,7 @@ func run(args []string, stdout, stderr io.Writer, interactive bool) error {
 	if *demo {
 		fetch = github.DemoPRs
 	}
-	return printPRs(cfg.Repos, github.Options{Stacks: cfg.Experimental.Stacks}, fetch, stdout, stderr, *asJSON)
+	return printPRs(cfg.Repos, fetch, stdout, stderr, *asJSON)
 }
 
 // resolveConfig loads the config and settles its tracked-repo list: the

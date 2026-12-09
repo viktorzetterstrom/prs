@@ -21,7 +21,7 @@ func testEnv(t *testing.T) env {
 		t.Errorf("unexpected %s in a test; set it up in the model's env", what)
 	}
 	return env{
-		openPRs: func([]string, github.Options) ([]github.PR, []github.RepoError) {
+		openPRs: func([]string) ([]github.PR, []github.RepoError) {
 			refuse("fetch of open PRs")
 			return nil, nil
 		},

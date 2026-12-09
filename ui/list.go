@@ -210,7 +210,7 @@ func (m model) openInBrowser(url string) tea.Cmd {
 
 // fetchPRs loads tab t's PRs for the tracked repos.
 func (m model) fetchPRs(t tab) tea.Cmd {
-	repos, gen, opts := slices.Clone(m.repos), m.gen, m.fetchOptions()
+	repos, gen := slices.Clone(m.repos), m.gen
 	openPRs, closedPRs := m.env.openPRs, m.env.closedPRs
 	return func() tea.Msg {
 		var prs []github.PR
@@ -218,15 +218,10 @@ func (m model) fetchPRs(t tab) tea.Cmd {
 		if t == tabHistory {
 			prs, errs = closedPRs(repos, time.Now().Add(-historyWindow))
 		} else {
-			prs, errs = openPRs(repos, opts)
+			prs, errs = openPRs(repos)
 		}
 		return refreshMsg{gen: gen, tab: t, prs: prs, errs: errs}
 	}
-}
-
-// fetchOptions is what the experimental settings ask of a fetch.
-func (m model) fetchOptions() github.Options {
-	return github.Options{Stacks: m.experimental.Stacks}
 }
 
 // busy reports whether anything is in flight, which is when the spinner

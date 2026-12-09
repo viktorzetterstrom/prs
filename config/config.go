@@ -23,9 +23,6 @@ type Config struct {
 // Experimental is the set of features behind the config screen's
 // experimental section, all off by default.
 type Experimental struct {
-	// Stacks asks GitHub which stack each open PR belongs to, and shows
-	// the layers of a stack together with each one's position.
-	Stacks bool `json:"stacks,omitempty"`
 	// Todos lists things to do, in a repo or in none, which t notes.
 	Todos bool `json:"todos,omitempty"`
 }

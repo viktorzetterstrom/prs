@@ -207,7 +207,7 @@ func TestAddRepoViaInput(t *testing.T) {
 
 func TestLeavingConfigAfterChangeRefetches(t *testing.T) {
 	m := newTestModel(t, []string{"example/platform"}, "")
-	m.env.openPRs = func(repos []string, _ github.Options) ([]github.PR, []github.RepoError) {
+	m.env.openPRs = func(repos []string) ([]github.PR, []github.RepoError) {
 		var prs []github.PR
 		for i, r := range repos {
 			prs = append(prs, github.PR{Number: i + 1, Title: "a change", Repo: r, State: "OPEN"})
@@ -310,35 +310,32 @@ func toSetting(i int) []tea.Msg {
 	return msgs
 }
 
-func TestStackSupportTogglesSavesAndRefetches(t *testing.T) {
+func TestASettingTogglesSavesAndRefetches(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "")
 	m.tabs[tabOpen].loaded = true
 	m, _ = send(m, key("c"))
-	if v := m.View(); !strings.Contains(v, "experimental") || !strings.Contains(v, "○ stack support") {
-		t.Fatalf("config should list stack support, off, under experimental:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "experimental") || !strings.Contains(v, "○ todos") {
+		t.Fatalf("config should list todos, off, under experimental:\n%s", v)
 	}
 
 	m, _ = send(m, append(toSetting(0), key(" "))...)
-	if !m.experimental.Stacks {
-		t.Fatal("space on stack support should turn it on")
+	if !m.experimental.Todos {
+		t.Fatal("space on todos should turn them on")
 	}
-	if !strings.Contains(m.View(), "✓ stack support") {
-		t.Fatalf("stack support should show as on:\n%s", m.View())
+	if !strings.Contains(m.View(), "✓ todos") {
+		t.Fatalf("todos should show as on:\n%s", m.View())
 	}
 	cfg, _, err := config.Load()
-	if err != nil || !cfg.Experimental.Stacks || !slices.Equal(cfg.Repos, []string{"a/one"}) {
+	if err != nil || !cfg.Experimental.Todos || !slices.Equal(cfg.Repos, []string{"a/one"}) {
 		t.Fatalf("the setting should be saved with the repos: %+v %v", cfg, err)
 	}
 	if m.tabs[tabOpen].loaded {
-		t.Fatal("turning on stacks should invalidate the list so it refetches with them")
-	}
-	if !m.fetchOptions().Stacks {
-		t.Fatal("fetches should now ask for stacks")
+		t.Fatal("turning on a setting should invalidate the list so it is loaded again")
 	}
 
 	m, _ = send(m, key(" "))
-	if m.experimental.Stacks {
-		t.Fatal("a second space should turn it off again")
+	if m.experimental.Todos {
+		t.Fatal("a second space should turn them off again")
 	}
 }
 
@@ -348,8 +345,8 @@ func TestCursorOnASettingStaysThereWhenSuggestionsArrive(t *testing.T) {
 	m, _ = send(m, toSetting(0)...)
 	m, _ = send(m, suggestMsg{repos: []string{"a/sug1", "a/sug2"}})
 	m, _ = send(m, key(" "))
-	if !m.experimental.Stacks || slices.Contains(m.repos, "a/sug2") {
-		t.Fatalf("space should still toggle stack support, not a suggestion: stacks=%v repos=%v", m.experimental.Stacks, m.repos)
+	if !m.experimental.Todos || slices.Contains(m.repos, "a/sug2") {
+		t.Fatalf("space should still toggle todos, not a suggestion: todos=%v repos=%v", m.experimental.Todos, m.repos)
 	}
 }
 
@@ -389,7 +386,7 @@ func TestConfigHasARepoGroupAndAnExperimentalGroup(t *testing.T) {
 	m := newTestModel(t, []string{"a/one"}, "a/cur")
 	m, _ = send(m, key("c"), suggestMsg{repos: []string{"a/sug"}})
 	v := m.View()
-	order := []string{"repos", "saved", "a/one", "current directory", "a/cur", "suggested from your recent prs", "a/sug", "experimental", "stack support"}
+	order := []string{"repos", "saved", "a/one", "current directory", "a/cur", "suggested from your recent prs", "a/sug", "experimental", "todos"}
 	at := -1
 	for _, w := range order {
 		i := strings.Index(v, w)

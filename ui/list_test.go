@@ -409,7 +409,7 @@ func TestFirstFrameShowsLoadingSkeleton(t *testing.T) {
 	if strings.Contains(v, "no open pull requests") {
 		t.Fatalf("idle empty state must not flash before the first fetch:\n%s", v)
 	}
-	m.env.openPRs = func([]string, github.Options) ([]github.PR, []github.RepoError) { return nil, nil }
+	m.env.openPRs = func([]string) ([]github.PR, []github.RepoError) { return nil, nil }
 	rm, ok := runForRefresh(m.Init())
 	if !ok {
 		t.Fatal("Init should start the fetch")

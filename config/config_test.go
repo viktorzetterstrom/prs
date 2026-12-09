@@ -57,15 +57,15 @@ func TestExperimentalSettingsRoundTripAndStayOutUntilOn(t *testing.T) {
 		t.Fatalf("an all-off experimental section should not be written:\n%s", data)
 	}
 
-	if err := (Config{Repos: []string{"a/b"}, Experimental: Experimental{Stacks: true}}).Save(); err != nil {
+	if err := (Config{Repos: []string{"a/b"}, Experimental: Experimental{Todos: true}}).Save(); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"stacks": true`) {
-		t.Fatalf("stack support should be saved:\n%s", data)
+	if data, _ := os.ReadFile(path); !strings.Contains(string(data), `"todos": true`) {
+		t.Fatalf("todos should be saved:\n%s", data)
 	}
 	got, _, err := Load()
-	if err != nil || !got.Experimental.Stacks {
-		t.Fatalf("stack support did not round trip: %+v %v", got, err)
+	if err != nil || !got.Experimental.Todos {
+		t.Fatalf("todos did not round trip: %+v %v", got, err)
 	}
 }
 

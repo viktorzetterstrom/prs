@@ -54,12 +54,12 @@ prs --json
   - `review`: GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or `""` when GitHub gives none, usually because the repo does not require reviews.
   - `mergeable`: `MERGEABLE`, `CONFLICTING`, or `UNKNOWN` when GitHub has not computed it yet.
   - `slack`: the line the user posts in Slack for this PR. When they ask for Slack lines, give these exactly as they are, one per line.
-  - `stack`: only on a layer of a GitHub stack, and only when the user has turned on stack support (see below).
+  - `stack`: only on a layer of a GitHub stack (see below).
 - `errors`: repos that could not be fetched, each with gh's message. When there are any, the exit code is 1, but the other repos' PRs are still in `prs`.
 
-### Stacked PRs (experimental)
+### Stacked PRs
 
-When the user has turned on stack support in the experimental section of prs's config screen, a PR that is a layer of a GitHub stack also has a `stack` field, and its `slack` line starts with its position:
+A PR that is a layer of a GitHub stack also has a `stack` field, and its `slack` line starts with its position:
 
 ```json
 "stack": { "number": 7, "size": 3, "position": 2, "base": "main" },

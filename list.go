@@ -27,8 +27,7 @@ type prJSON struct {
 	Deletions int       `json:"deletions"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Slack     string    `json:"slack"`
-	// Stack is only there for a layer of a GitHub stack, and only with
-	// stack support turned on.
+	// Stack is only there for a layer of a GitHub stack.
 	Stack *stackJSON `json:"stack,omitempty"`
 }
 
@@ -57,11 +56,11 @@ type listJSON struct {
 // lines. Repos that fail do not hide the others; they are reported (in the
 // JSON, or on stderr) and turn the result into an error so the exit code
 // says something went wrong.
-func printPRs(repos []string, opts github.Options, fetch func([]string, github.Options) ([]github.PR, []github.RepoError), stdout, stderr io.Writer, asJSON bool) error {
+func printPRs(repos []string, fetch func([]string) ([]github.PR, []github.RepoError), stdout, stderr io.Writer, asJSON bool) error {
 	if len(repos) == 0 {
 		return errors.New("no repos tracked; add one with `prs repos add OWNER/REPO`")
 	}
-	prs, errs := fetch(repos, opts)
+	prs, errs := fetch(repos)
 
 	if asJSON {
 		if err := writeJSON(stdout, repos, prs, errs); err != nil {

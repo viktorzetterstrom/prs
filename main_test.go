@@ -139,7 +139,7 @@ func TestJSONHasStackOnlyForLayers(t *testing.T) {
 
 func TestNoReposIsAnError(t *testing.T) {
 	var out, errOut bytes.Buffer
-	err := printPRs(nil, github.Options{}, github.GetPRs, &out, &errOut, true)
+	err := printPRs(nil, github.GetPRs, &out, &errOut, true)
 	if err == nil || !strings.Contains(err.Error(), "prs repos add") {
 		t.Fatalf("expected a hint to add a repo, got %v", err)
 	}
@@ -257,7 +257,7 @@ func TestSkillDocumentsTheJSON(t *testing.T) {
 		}
 	}
 
-	prs, _ := github.DemoPRs(github.DemoRepos, github.Options{Stacks: true})
+	prs, _ := github.DemoPRs(github.DemoRepos)
 	for _, pr := range prs {
 		if !strings.Contains(skillDoc, "`"+pr.Status()+"`") {
 			t.Errorf("skill/SKILL.md does not describe the %q status", pr.Status())

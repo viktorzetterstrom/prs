@@ -32,13 +32,14 @@ Tab and Shift+Tab switch tabs too, and vim keys work (`h`/`l`, `j`/`k`, `g`/`G`,
 
 The key legend at the foot of the list has two lines: the top one is what the selected row does, and the bottom one the keys that work anywhere, which stay put as you move.
 
+The layers of a GitHub [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) are listed together on the open tab, bottom layer first, under a header row with their combined size, how many PRs the stack has and the status that most needs attention across them, such as `ci failing` before `needs review` before `draft`. Each layer starts with its position, such as `2.`, in the list and in the copied Slack line, so the layers read as a numbered list. Enter on the header copies the whole stack as the list shows it: the header's line, then each layer's. `o` on the header opens the stack's own page on GitHub, which shows every layer, yours or not.
+
 Config is stored in `~/.config/prs/config.json`.
 
 ### Experimental
 
 The config screen's experimental section has opt-in features that may change or go away. Space turns one on or off.
 
-- **Stack support** asks GitHub which [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) each open PR belongs to. A stack's layers are listed together, bottom layer first, under a header row with their combined size, how many PRs the stack has and the status that most needs attention across them, such as `ci failing` before `needs review` before `draft`. Each layer starts with its position, such as `2.`, in the list and in the copied Slack line, so the layers read as a numbered list. Enter on the header copies the whole stack as the list shows it: the header's line, then each layer's. `o` on the header opens the stack's own page on GitHub, which shows every layer, yours or not.
 - **Todos** lists the things you mean to do at the top of the open tab, under a `todo` heading that is there even when there are none, so they stay in sight, and a rule that sets them apart from the repos and their PRs. Their keys work only there: on the heading or a todo, `t` notes one, in no repo until Tab moves it to the next tracked repo, and after the last back to none. Each todo shows its repo's name before it. On a todo, `x` ticks it off, `e` changes its text, or with Tab its repo, and `d` removes it. A todo done today stays where it was, dimmed, until the day is out; the last 7 days tab starts with those done that week, and `x` there takes one up again. `prs todo add` notes a todo from the command line, or from Claude, in the repo of the folder it runs in, the one `--repo` names, or none with `--no-repo`, and `prs todo` lists those still to do; an open list shows a todo noted that way at its next refresh. Todos are kept in `~/.config/prs/todos.json`, and forgotten a week after they are done.
 
 ## Scripts and agents

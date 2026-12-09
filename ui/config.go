@@ -48,11 +48,6 @@ type experiment struct {
 
 var experiments = []experiment{
 	{
-		name:  "stack support",
-		about: "group a github stack's prs and show each one's place in it",
-		flag:  func(e *config.Experimental) *bool { return &e.Stacks },
-	},
-	{
 		name:  "todos",
 		about: "note things to do with t, listed above the prs",
 		flag:  func(e *config.Experimental) *bool { return &e.Todos },

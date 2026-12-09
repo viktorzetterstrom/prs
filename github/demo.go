@@ -6,9 +6,8 @@ import "time"
 // exercise a distinct branch of Status so the TUI shows every state.
 // The set is split across DemoRepos by PR number parity so the multi-repo
 // view interleaves rows from both. The three layers of the demo stack have
-// even numbers, so they share a repo as a real stack must; they come back
-// as plain PRs unless opts asks for stacks.
-func demoPRs(repo string, opts Options) []PR {
+// even numbers, so they share a repo as a real stack must.
+func demoPRs(repo string) []PR {
 	all := demoAll()
 	var out []PR
 	for i, pr := range all {
@@ -16,9 +15,6 @@ func demoPRs(repo string, opts Options) []PR {
 			continue
 		}
 		pr.UpdatedAt = time.Now().Add(-time.Duration(i) * time.Hour)
-		if !opts.Stacks {
-			pr.Stack = nil
-		}
 		out = append(out, pr)
 	}
 	return out

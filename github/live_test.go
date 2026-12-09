@@ -9,7 +9,7 @@ import (
 
 // TestGetPRsLive hits GitHub through gh, for the repos in
 // PRS_LIVE_REPOS=owner/a,owner/b, or with PRS_LIVE=1 the repos the config
-// tracks. Add PRS_LIVE_STACKS=1 to ask for stacks too.
+// tracks.
 func TestGetPRsLive(t *testing.T) {
 	repos := splitComma(os.Getenv("PRS_LIVE_REPOS"))
 	if len(repos) == 0 && os.Getenv("PRS_LIVE") != "" {
@@ -22,7 +22,7 @@ func TestGetPRsLive(t *testing.T) {
 	if len(repos) == 0 {
 		t.Skip("set PRS_LIVE=1 to run against GitHub for the repos you track, or PRS_LIVE_REPOS=owner/a,owner/b")
 	}
-	prs, errs := GetPRs(repos, Options{Stacks: os.Getenv("PRS_LIVE_STACKS") != ""})
+	prs, errs := GetPRs(repos)
 	for _, e := range errs {
 		t.Errorf("%v", e)
 	}

@@ -39,8 +39,8 @@ type PR struct {
 	// per-repo call.
 	Repo string
 
-	// Stack is set when the PR is a layer of a GitHub stack and the fetch
-	// asked for stacks (Options.Stacks); nil otherwise.
+	// Stack is set when the PR is open and a layer of a GitHub stack; nil
+	// otherwise.
 	Stack *Stack
 }
 
@@ -55,14 +55,6 @@ type Stack struct {
 	Position int
 	// Base is the branch the stack merges into, usually main.
 	Base string
-}
-
-// Options turns on optional parts of a fetch.
-type Options struct {
-	// Stacks asks GitHub which stack each PR belongs to. It is opt-in
-	// because stacks are new: a GitHub that does not know the fields fails
-	// the whole query.
-	Stacks bool
 }
 
 // ShortRepo returns the repo name without its owner, for compact display.
@@ -82,7 +74,7 @@ var DemoRepos = []string{"example/platform", "example/config"}
 // GraphQL API rather than `gh pr list` because only GraphQL has the merge
 // queue flag and GitHub's own combined check result. The repository field
 // is there so a repo that does not exist fails the query; search alone
-// would just come back empty. The %s is where stackFields go when asked for.
+// would just come back empty. The %s is where stackFields go, for open PRs.
 const prQuery = `query($owner: String!, $name: String!, $q: String!) {
   repository(owner: $owner, name: $name) { id }
   search(query: $q, type: ISSUE, first: 100) {
@@ -97,7 +89,8 @@ const prQuery = `query($owner: String!, $name: String!, $q: String!) {
 }`
 
 // stackFields ask which stack a PR belongs to and at what position. Both
-// are null for a PR outside a stack.
+// are null for a PR outside a stack. Only open PRs are asked for them: the
+// history tab lists what closed, each PR by itself.
 const stackFields = `
         stack { number size baseRefName }
         stackEntry { position }`
@@ -184,17 +177,17 @@ func (e RepoError) Error() string { return fmt.Sprintf("%s: %v", e.Repo, e.Err) 
 
 // GetPRs fetches the caller's open PRs in every repo concurrently and returns
 // them merged, most recently updated first, together with one error per repo
-// that failed.
-func GetPRs(repos []string, opts Options) ([]PR, []RepoError) {
+// that failed. Each PR that is a layer of a stack says so.
+func GetPRs(repos []string) ([]PR, []RepoError) {
 	return newestFirst(fetchEach(repos, func(repo string) ([]PR, error) {
-		return searchPRs(repo, "is:open", opts.Stacks)
+		return searchPRs(repo, "is:open", true)
 	}))
 }
 
 // DemoPRs is GetPRs on the canned demo PRs.
-func DemoPRs(repos []string, opts Options) ([]PR, []RepoError) {
+func DemoPRs(repos []string) ([]PR, []RepoError) {
 	return newestFirst(fetchEach(repos, func(repo string) ([]PR, error) {
-		return demoPRs(repo, opts), nil
+		return demoPRs(repo), nil
 	}))
 }
 

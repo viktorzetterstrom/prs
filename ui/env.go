@@ -21,7 +21,7 @@ import (
 type env struct {
 	// openPRs and closedPRs fetch the PRs of the open and history tabs, and
 	// suggest the repos the config screen suggests.
-	openPRs   func(repos []string, opts github.Options) ([]github.PR, []github.RepoError)
+	openPRs   func(repos []string) ([]github.PR, []github.RepoError)
 	closedPRs func(repos []string, since time.Time) ([]github.PR, []github.RepoError)
 	suggest   func() ([]string, error)
 	// copy puts text on the clipboard, and browse opens a URL.
