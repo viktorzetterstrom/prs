@@ -595,10 +595,10 @@ func TestStackLayersAreGatheredUnderAHeader(t *testing.T) {
 		t.Fatalf("enter on the header copied %q, want %q", got, want)
 	}
 
-	// On a layer, Enter copies that layer's line, position included,
-	// behind the zero-width space that keeps Slack from listing it.
+	// On a layer, Enter copies that layer's line alone, without the
+	// position, which says nothing away from the rest of the stack.
 	m, _ = send(m, key("down"), key("enter"))
-	if got := written(); got != "​1. `(+10/-1)` [#5](u5) Bottom layer" {
+	if got := written(); got != "`(+10/-1)` [#5](u5) Bottom layer" {
 		t.Fatalf("enter on the bottom layer copied %q", got)
 	}
 	m, _ = send(m, key("down"), key("down"))

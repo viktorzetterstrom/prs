@@ -392,6 +392,8 @@ func (m model) selectedPR() (github.PR, bool) {
 
 // selectedSlack is what Enter copies: the selected PR's Slack line, or on a
 // stack's header the whole stack, the header's line and then each layer's.
+// Only the whole stack numbers its layers; a layer copied alone has no
+// position, as it would be a list of one.
 func (m model) selectedSlack() (string, bool) {
 	row, ok := m.selectedRow()
 	switch {

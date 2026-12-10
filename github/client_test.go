@@ -111,9 +111,17 @@ func TestShortRepoAndSlackFormat(t *testing.T) {
 		t.Errorf("slack = %q, want %q", got, want)
 	}
 
+	if got, want := pr.FormatLayerForSlack(), pr.FormatForSlack(); got != want {
+		t.Errorf("outside a stack the layer line = %q, want %q", got, want)
+	}
+
+	// A layer has its position only in the line that goes with its stack.
 	pr.Stack = &Stack{Number: 7, Size: 3, Position: 2, Base: "main"}
-	if got, want := pr.FormatForSlack(), "\u200b2. `(+1/-2)` [#42](u) Fix thing"; got != want {
-		t.Errorf("stacked slack = %q, want %q", got, want)
+	if got, want := pr.FormatForSlack(), "`(+1/-2)` [#42](u) Fix thing"; got != want {
+		t.Errorf("a layer's own slack = %q, want %q", got, want)
+	}
+	if got, want := pr.FormatLayerForSlack(), "\u200b2. `(+1/-2)` [#42](u) Fix thing"; got != want {
+		t.Errorf("a layer's slack in its stack = %q, want %q", got, want)
 	}
 }
 

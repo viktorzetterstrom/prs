@@ -60,7 +60,8 @@ const stackIndent = "  "
 
 // prLead is the part of a row before the title, styled, and its width in
 // cells: the position in a stack if the PR is in one, size, number, and the
-// space after each. The order matches the copied Slack line.
+// space after each. The order matches the copied Slack line, which has the
+// position only when the whole stack is copied.
 func prLead(pr github.PR) (lead string, width int) {
 	if tag := pr.StackTag(); tag != "" {
 		lead = stackTagStyle.Render(tag) + " "

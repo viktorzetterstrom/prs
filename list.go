@@ -102,7 +102,7 @@ func writeJSON(w io.Writer, repos []string, prs []github.PR, errs []github.RepoE
 			Additions: pr.Additions,
 			Deletions: pr.Deletions,
 			UpdatedAt: pr.UpdatedAt,
-			Slack:     pr.FormatForSlack(),
+			Slack:     pr.FormatLayerForSlack(),
 		}
 		if s := pr.Stack; s != nil {
 			p.Stack = &stackJSON{Number: s.Number, Size: s.Size, Position: s.Position, Base: s.Base}
