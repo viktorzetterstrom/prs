@@ -74,6 +74,14 @@ func demoAll() []PR {
 			CheckState: "SUCCESS",
 		},
 		{
+			// GitHub gives a PR with open threads no review decision.
+			Number: 144, Title: "Reviewer left comments to resolve",
+			Additions: 64, Deletions: 9,
+			URL:   "https://github.com/example/repo/pull/144",
+			State: "OPEN", Mergeable: "MERGEABLE",
+			CheckState: "SUCCESS", UnresolvedThreads: 2,
+		},
+		{
 			Number: 139, Title: "Waiting on a reviewer",
 			Additions: 1, Deletions: 1,
 			URL:   "https://github.com/example/repo/pull/139",

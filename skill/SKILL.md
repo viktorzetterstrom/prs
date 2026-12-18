@@ -29,6 +29,7 @@ prs --json
       "review": "APPROVED",
       "ci": "SUCCESS",
       "mergeable": "MERGEABLE",
+      "unresolvedThreads": 0,
       "additions": 12,
       "deletions": 3,
       "updatedAt": "2026-11-19T09:12:44Z",
@@ -47,12 +48,14 @@ prs --json
     - `conflicting`: has merge conflicts with its base branch.
     - `ci_failing`: at least one check failed.
     - `changes_requested`: a reviewer asked for changes.
+    - `unresolved`: review threads are still open, from a person or a review bot, waiting on an answer or a fix. `unresolvedThreads` says how many.
     - `approved`: approved, CI not failing. Check `ci` for `PENDING` before calling it ready to merge.
     - `review_required`: waiting on a reviewer.
     - `open`: nothing flagged.
   - `ci`: GitHub's combined result for the latest run of each check: `SUCCESS`, `PENDING`, `FAILURE`, or `""` when the repo runs no checks.
-  - `review`: GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or `""` when GitHub gives none, usually because the repo does not require reviews.
+  - `review`: GitHub's review decision: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or `""` when GitHub gives none, usually because the repo does not require reviews or because review threads are unresolved.
   - `mergeable`: `MERGEABLE`, `CONFLICTING`, or `UNKNOWN` when GitHub has not computed it yet.
+  - `unresolvedThreads`: how many of the PR's review threads are still open, up to 100.
   - `slack`: the line the user posts in Slack for this PR. When they ask for Slack lines, give these exactly as they are, one per line.
   - `stack`: only on a layer of a GitHub stack (see below).
 - `errors`: repos that could not be fetched, each with gh's message. When there are any, the exit code is 1, but the other repos' PRs are still in `prs`.

@@ -86,12 +86,15 @@ func TestDemoHasOneStack(t *testing.T) {
 	}
 }
 
-func TestStackFieldsAreOnlyInTheQueryThatAsksForThem(t *testing.T) {
-	if q := buildPRQuery(false); strings.Contains(q, "stack") || strings.Contains(q, "%!") {
-		t.Errorf("query without stacks should not mention them:\n%s", q)
+func TestOpenFieldsAreOnlyInTheQueryThatAsksForThem(t *testing.T) {
+	if q := buildPRQuery(false); strings.Contains(q, "stack") || strings.Contains(q, "reviewThreads") || strings.Contains(q, "%!") {
+		t.Errorf("query for closed PRs should not ask for stacks or threads:\n%s", q)
 	}
-	if q := buildPRQuery(true); !strings.Contains(q, "stack { number size baseRefName }") || !strings.Contains(q, "stackEntry { position }") {
-		t.Errorf("query with stacks is missing the stack fields:\n%s", q)
+	q := buildPRQuery(true)
+	for _, field := range []string{"stack { number size baseRefName }", "stackEntry { position }", "reviewThreads(first: 100) { nodes { isResolved } }"} {
+		if !strings.Contains(q, field) {
+			t.Errorf("query for open PRs is missing %q:\n%s", field, q)
+		}
 	}
 }
 
@@ -175,6 +178,7 @@ func TestStatusOfEachDemoPR(t *testing.T) {
 		142: "approved",
 		141: "ci_failing",
 		140: "changes_requested",
+		144: "unresolved",
 		139: "review_required",
 		138: "conflicting",
 		137: "draft",
@@ -184,6 +188,26 @@ func TestStatusOfEachDemoPR(t *testing.T) {
 		if got := pr.Status(); got != want[pr.Number] {
 			t.Errorf("#%d status = %q, want %q", pr.Number, got, want[pr.Number])
 		}
+	}
+}
+
+// Unresolved threads are something to answer, so they come before the
+// review decision, but a request for changes says more.
+func TestUnresolvedThreadsRankAfterChangesRequested(t *testing.T) {
+	cases := map[string]string{
+		"":                  "unresolved",
+		"REVIEW_REQUIRED":   "unresolved",
+		"APPROVED":          "unresolved",
+		"CHANGES_REQUESTED": "changes_requested",
+	}
+	for decision, want := range cases {
+		pr := PR{State: "OPEN", ReviewDecision: decision, UnresolvedThreads: 1}
+		if got := pr.Status(); got != want {
+			t.Errorf("decision %q with a thread open: status = %q, want %q", decision, got, want)
+		}
+	}
+	if got := (PR{State: "OPEN", CheckState: "FAILURE", UnresolvedThreads: 1}).Status(); got != "ci_failing" {
+		t.Errorf("failing CI should come before threads, got %q", got)
 	}
 }
 
@@ -257,6 +281,29 @@ func TestParsePRsReadsStack(t *testing.T) {
 	}
 	if prs[1].Stack != nil || prs[1].StackTag() != "" {
 		t.Errorf("a PR outside a stack should have none: %+v", prs[1].Stack)
+	}
+}
+
+// The response below has the shape of a real one for a PR whose review
+// bot left threads: GitHub gives no review decision while any is open.
+func TestParsePRsCountsUnresolvedThreads(t *testing.T) {
+	out := []byte(`{"data":{"repository":{"id":"R_1"},"search":{"nodes":[
+		{"number":34885,"title":"Commented","url":"u","state":"OPEN","reviewDecision":null,
+		 "updatedAt":"2026-12-18T09:00:00Z","commits":{"nodes":[]},
+		 "reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true},{"isResolved":false}]}},
+		{"number":34875,"title":"All resolved","url":"u2","state":"OPEN","reviewDecision":"REVIEW_REQUIRED",
+		 "updatedAt":"2026-12-18T08:00:00Z","commits":{"nodes":[]},
+		 "reviewThreads":{"nodes":[{"isResolved":true}]}}
+	]}}}`)
+	prs, err := parsePRs(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := prs[0]; p.UnresolvedThreads != 2 || p.Status() != "unresolved" {
+		t.Errorf("commented PR: threads=%d status=%q, want 2 unresolved", p.UnresolvedThreads, p.Status())
+	}
+	if p := prs[1]; p.UnresolvedThreads != 0 || p.Status() != "review_required" {
+		t.Errorf("resolved PR: threads=%d status=%q, want 0 review_required", p.UnresolvedThreads, p.Status())
 	}
 }
 

@@ -63,3 +63,32 @@ func TestLongTitleIsTruncatedBeforeTheLabel(t *testing.T) {
 		t.Fatalf("row is %d cells wide, want at most 59: %q", w, got)
 	}
 }
+
+func TestUnresolvedLabelSaysHowManyThreads(t *testing.T) {
+	pr := github.PR{Number: 5, Title: "Commented", State: "OPEN", UnresolvedThreads: 2}
+	got := ansi.Strip(renderPR(pr, "", false, newRowLayout([]github.PR{pr}, 0)))
+	if !strings.HasSuffix(got, "Commented  2 unresolved") {
+		t.Fatalf("row should say how many threads are open: %q", got)
+	}
+}
+
+func TestStackHeaderCountsUnresolvedThreadsAcrossLayers(t *testing.T) {
+	stack := func(pos int) *github.Stack { return &github.Stack{Number: 7, Size: 3, Position: pos, Base: "main"} }
+	layers := []github.PR{
+		{Number: 1, State: "OPEN", ReviewDecision: "APPROVED", Stack: stack(1)},
+		{Number: 2, State: "OPEN", UnresolvedThreads: 2, Stack: stack(2)},
+		{Number: 3, State: "OPEN", UnresolvedThreads: 1, Stack: stack(3)},
+	}
+	if l, ok := stackLabel(layers); !ok || l.text != "3 unresolved" {
+		t.Errorf("header label = %q, want 3 unresolved", l.text)
+	}
+	// A draft's threads are not counted: the draft is not up for review.
+	layers[2].IsDraft = true
+	if l, _ := stackLabel(layers); l.text != "2 unresolved" {
+		t.Errorf("header label with a draft = %q, want 2 unresolved", l.text)
+	}
+	layers[0].ReviewDecision = "CHANGES_REQUESTED"
+	if l, _ := stackLabel(layers); l.text != "changes requested" {
+		t.Errorf("changes requested should outrank threads, got %q", l.text)
+	}
+}

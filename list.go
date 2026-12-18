@@ -14,19 +14,20 @@ import (
 // prJSON is one PR in the `prs --json` output. The fields are documented for
 // agents in skill/SKILL.md; keep the two in step.
 type prJSON struct {
-	Repo      string    `json:"repo"`
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	URL       string    `json:"url"`
-	Status    string    `json:"status"`
-	Draft     bool      `json:"draft"`
-	Review    string    `json:"review"`
-	CI        string    `json:"ci"`
-	Mergeable string    `json:"mergeable"`
-	Additions int       `json:"additions"`
-	Deletions int       `json:"deletions"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	Slack     string    `json:"slack"`
+	Repo       string    `json:"repo"`
+	Number     int       `json:"number"`
+	Title      string    `json:"title"`
+	URL        string    `json:"url"`
+	Status     string    `json:"status"`
+	Draft      bool      `json:"draft"`
+	Review     string    `json:"review"`
+	CI         string    `json:"ci"`
+	Mergeable  string    `json:"mergeable"`
+	Unresolved int       `json:"unresolvedThreads"`
+	Additions  int       `json:"additions"`
+	Deletions  int       `json:"deletions"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	Slack      string    `json:"slack"`
 	// Stack is only there for a layer of a GitHub stack.
 	Stack *stackJSON `json:"stack,omitempty"`
 }
@@ -90,19 +91,20 @@ func writeJSON(w io.Writer, repos []string, prs []github.PR, errs []github.RepoE
 	}
 	for _, pr := range prs {
 		p := prJSON{
-			Repo:      pr.Repo,
-			Number:    pr.Number,
-			Title:     pr.Title,
-			URL:       pr.URL,
-			Status:    pr.Status(),
-			Draft:     pr.IsDraft,
-			Review:    pr.ReviewDecision,
-			CI:        pr.CIStatus(),
-			Mergeable: pr.Mergeable,
-			Additions: pr.Additions,
-			Deletions: pr.Deletions,
-			UpdatedAt: pr.UpdatedAt,
-			Slack:     pr.FormatLayerForSlack(),
+			Repo:       pr.Repo,
+			Number:     pr.Number,
+			Title:      pr.Title,
+			URL:        pr.URL,
+			Status:     pr.Status(),
+			Draft:      pr.IsDraft,
+			Review:     pr.ReviewDecision,
+			CI:         pr.CIStatus(),
+			Mergeable:  pr.Mergeable,
+			Unresolved: pr.UnresolvedThreads,
+			Additions:  pr.Additions,
+			Deletions:  pr.Deletions,
+			UpdatedAt:  pr.UpdatedAt,
+			Slack:      pr.FormatLayerForSlack(),
 		}
 		if s := pr.Stack; s != nil {
 			p.Stack = &stackJSON{Number: s.Number, Size: s.Size, Position: s.Position, Base: s.Base}

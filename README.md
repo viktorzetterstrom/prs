@@ -32,6 +32,8 @@ Tab and Shift+Tab switch tabs too, and vim keys work (`h`/`l`, `j`/`k`, `g`/`G`,
 
 The key legend at the foot of the list has two lines: the top one is what the selected row does, and the bottom one the keys that work anywhere, which stay put as you move.
 
+After its title each PR shows the status that most needs attention, such as `ci failing`, `approved` or `needs review`. Review threads still waiting to be resolved show as how many there are, such as `2 unresolved`, ahead of the review decision, which GitHub usually leaves out while there are any.
+
 The layers of a GitHub [stack](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs) are listed together on the open tab, bottom layer first, under a header row with their combined size, how many PRs the stack has and the status that most needs attention across them, such as `ci failing` before `needs review` before `draft`. Each layer starts with its position, such as `2.`, so the layers read as a numbered list. Enter on the header copies the whole stack as the list shows it: the header's line, then each layer's, position first. In the copied stack an invisible zero-width space comes before each position, which keeps Slack from making a list of its own out of the layers, with a gap between it and the header. Enter on a layer copies that PR's line alone, without the position. `o` on the header opens the stack's own page on GitHub, which shows every layer, yours or not.
 
 Config is stored in `~/.config/prs/config.json`.

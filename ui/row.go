@@ -37,17 +37,36 @@ func label(text string, color lipgloss.TerminalColor) statusLabel {
 // requested changes are red as on GitHub, approval green, and drafts grey.
 // Waiting on reviewers is grey too, as review state is in GitHub's PR list.
 // GitHub documents no colour for the merge queue; it gets attention yellow,
-// GitHub's colour for something under way, like running checks.
+// GitHub's colour for something under way, like running checks. Unresolved
+// review threads are yellow too: something to answer, but not a request for
+// changes. Their label is drawn with the count in front, by withThreads.
 var statusLabels = map[string]statusLabel{
 	"draft":             label("draft", ghNeutral),
 	"queued":            label("queued", ghAttention),
 	"conflicting":       label("conflicts", ghDanger),
 	"ci_failing":        label("ci failing", ghDanger),
 	"changes_requested": label("changes requested", ghDanger),
+	"unresolved":        label("unresolved", ghAttention),
 	"approved":          label("approved", ghSuccess),
 	"review_required":   label("needs review", ghNeutral),
 	"merged":            label("merged", ghDone),
 	"closed":            label("closed", ghDanger),
+}
+
+// withThreads is the label for status, with threads, the number of
+// unresolved review threads, in front of the unresolved label, such as
+// 2 unresolved. Other statuses keep their label as it is.
+func withThreads(status string, threads int) (statusLabel, bool) {
+	l, ok := statusLabels[status]
+	if status == "unresolved" {
+		l.text = fmt.Sprintf("%d %s", threads, l.text)
+	}
+	return l, ok
+}
+
+// prLabel is the label after pr's title, if its status has one.
+func prLabel(pr github.PR) (statusLabel, bool) {
+	return withThreads(pr.Status(), pr.UnresolvedThreads)
 }
 
 // stackTagStyle is for a layer's position in its stack, such as 2.
@@ -119,13 +138,14 @@ func stackHeading(layers []github.PR) (stats, text string) {
 }
 
 // stackStatusOrder ranks the statuses of a stack's layers by what most
-// needs attention: first what the author must fix, then waiting on
-// reviewers, then drafts, then the merge queue, since queuing the top layer
-// takes in the whole stack, and last a stack that is all approved.
+// needs attention: first what the author must fix or answer, then waiting
+// on reviewers, then drafts, then the merge queue, since queuing the top
+// layer takes in the whole stack, and last a stack that is all approved.
 var stackStatusOrder = []string{
 	"conflicting",
 	"ci_failing",
 	"changes_requested",
+	"unresolved",
 	"review_required",
 	"draft",
 	"queued",
@@ -133,14 +153,21 @@ var stackStatusOrder = []string{
 }
 
 // stackLabel is the label on a stack's header: the status, among its
-// layers', that comes first in stackStatusOrder. A stack whose layers have
-// nothing flagged has no label.
+// layers', that comes first in stackStatusOrder. For unresolved it counts
+// the threads of every layer with that status, so the header says how many
+// are left in the stack. A stack whose layers have nothing flagged has no
+// label.
 func stackLabel(layers []github.PR) (statusLabel, bool) {
 	for _, s := range stackStatusOrder {
+		found, threads := false, 0
 		for _, pr := range layers {
 			if pr.Status() == s {
-				return statusLabels[s], true
+				found = true
+				threads += pr.UnresolvedThreads
 			}
+		}
+		if found {
+			return withThreads(s, threads)
 		}
 	}
 	return statusLabel{}, false
@@ -179,7 +206,7 @@ func newRowLayout(prs []github.PR, width int, others ...string) rowLayout {
 	for _, e := range groupStacks(prs) {
 		if e.stack == nil {
 			_, lead := prLead(e.pr)
-			l, ok := statusLabels[e.pr.Status()]
+			l, ok := prLabel(e.pr)
 			fit(lead+ansi.StringWidth(e.pr.Title), l, ok)
 			continue
 		}
@@ -188,7 +215,7 @@ func newRowLayout(prs []github.PR, width int, others ...string) rowLayout {
 		fit(ansi.StringWidth(stats)+1+ansi.StringWidth(text), l, ok)
 		for _, pr := range e.stack {
 			_, lead := prLead(pr)
-			l, ok := statusLabels[pr.Status()]
+			l, ok := prLabel(pr)
 			fit(len(stackIndent)+lead+ansi.StringWidth(pr.Title), l, ok)
 		}
 	}
@@ -237,7 +264,7 @@ func renderPR(pr github.PR, indent string, selected bool, layout rowLayout) stri
 	lead += ansi.StringWidth(indent)
 	title := fitTitle(pr.Title, layout.labelCol-labelGap-lead, layout)
 	str := leadText + title
-	if l, ok := statusLabels[pr.Status()]; ok {
+	if l, ok := prLabel(pr); ok {
 		str += labelAfter(lead+ansi.StringWidth(title), l, layout)
 	}
 	return selectable(str, selected)

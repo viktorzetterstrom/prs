@@ -35,6 +35,12 @@ type PR struct {
 	// InMergeQueue is set while the PR waits in the repo's merge queue.
 	InMergeQueue bool
 
+	// UnresolvedThreads is how many of the PR's review threads are still
+	// open, up to 100. Only open PRs are asked for it. While there are
+	// any, GitHub usually gives the PR no review decision, so without
+	// this count it would look as if nothing were waiting.
+	UnresolvedThreads int
+
 	// Repo is the OWNER/REPO the PR belongs to. GetPRs stamps it after each
 	// per-repo call.
 	Repo string
@@ -74,7 +80,7 @@ var DemoRepos = []string{"example/platform", "example/config"}
 // GraphQL API rather than `gh pr list` because only GraphQL has the merge
 // queue flag and GitHub's own combined check result. The repository field
 // is there so a repo that does not exist fails the query; search alone
-// would just come back empty. The %s is where stackFields go, for open PRs.
+// would just come back empty. The %s is where openFields go, for open PRs.
 const prQuery = `query($owner: String!, $name: String!, $q: String!) {
   repository(owner: $owner, name: $name) { id }
   search(query: $q, type: ISSUE, first: 100) {
@@ -88,18 +94,20 @@ const prQuery = `query($owner: String!, $name: String!, $q: String!) {
   }
 }`
 
-// stackFields ask which stack a PR belongs to and at what position. Both
-// are null for a PR outside a stack. Only open PRs are asked for them: the
-// history tab lists what closed, each PR by itself.
-const stackFields = `
+// openFields ask which stack a PR belongs to and at what position, both
+// null for a PR outside a stack, and which of its review threads are
+// resolved. Only open PRs are asked for them: the history tab lists what
+// closed, each PR by itself, with no status but merged or closed.
+const openFields = `
         stack { number size baseRefName }
-        stackEntry { position }`
+        stackEntry { position }
+        reviewThreads(first: 100) { nodes { isResolved } }`
 
-// buildPRQuery is prQuery with or without stackFields.
-func buildPRQuery(stacks bool) string {
+// buildPRQuery is prQuery with openFields when open is set.
+func buildPRQuery(open bool) string {
 	extra := ""
-	if stacks {
-		extra = stackFields
+	if open {
+		extra = openFields
 	}
 	return fmt.Sprintf(prQuery, extra)
 }
@@ -135,6 +143,11 @@ type prNode struct {
 	StackEntry *struct {
 		Position int `json:"position"`
 	} `json:"stackEntry"`
+	ReviewThreads struct {
+		Nodes []struct {
+			IsResolved bool `json:"isResolved"`
+		} `json:"nodes"`
+	} `json:"reviewThreads"`
 }
 
 func (n prNode) pr() PR {
@@ -154,6 +167,11 @@ func (n prNode) pr() PR {
 	}
 	if c := n.Commits.Nodes; len(c) > 0 && c[0].Commit.StatusCheckRollup != nil {
 		pr.CheckState = c[0].Commit.StatusCheckRollup.State
+	}
+	for _, t := range n.ReviewThreads.Nodes {
+		if !t.IsResolved {
+			pr.UnresolvedThreads++
+		}
 	}
 	if n.Stack != nil && n.StackEntry != nil {
 		pr.Stack = &Stack{
@@ -177,7 +195,8 @@ func (e RepoError) Error() string { return fmt.Sprintf("%s: %v", e.Repo, e.Err) 
 
 // GetPRs fetches the caller's open PRs in every repo concurrently and returns
 // them merged, most recently updated first, together with one error per repo
-// that failed. Each PR that is a layer of a stack says so.
+// that failed. Each PR that is a layer of a stack says so, and each counts
+// its unresolved review threads.
 func GetPRs(repos []string) ([]PR, []RepoError) {
 	return newestFirst(fetchEach(repos, func(repo string) ([]PR, error) {
 		return searchPRs(repo, "is:open", true)
@@ -266,15 +285,15 @@ func fetchEach(repos []string, fetch func(repo string) ([]PR, error)) ([]PR, []R
 }
 
 // searchPRs runs prQuery for the caller's PRs in repo that match filter, a
-// GitHub search qualifier such as "is:open", asking for stacks when stacks
-// is set.
-func searchPRs(repo, filter string, stacks bool) ([]PR, error) {
+// GitHub search qualifier such as "is:open", asking for openFields when
+// open is set.
+func searchPRs(repo, filter string, open bool) ([]PR, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	output, err := runGH("api", "graphql",
 		"-f", "owner="+owner,
 		"-f", "name="+name,
 		"-f", "q=repo:"+repo+" is:pr author:@me "+filter,
-		"-f", "query="+buildPRQuery(stacks))
+		"-f", "query="+buildPRQuery(open))
 	if err != nil {
 		return nil, err
 	}
@@ -481,9 +500,12 @@ func (pr PR) CIStatus() string {
 
 // Status names what most needs attention on the PR, first match wins:
 // merged, closed, draft, queued, conflicting, ci_failing,
-// changes_requested, approved, review_required, and open when nothing is
-// flagged. It is part
-// of the `prs --json` output, so the labels are documented in skill/SKILL.md.
+// changes_requested, unresolved, approved, review_required, and open when
+// nothing is flagged. Unresolved review threads come before the review
+// decision, because GitHub usually gives none while there are any, and
+// because a repo may not merge an approved PR until its threads are
+// resolved. It is part of the `prs --json` output, so the labels are
+// documented in skill/SKILL.md.
 func (pr PR) Status() string {
 	switch pr.State {
 	case "MERGED":
@@ -506,9 +528,13 @@ func (pr PR) Status() string {
 	if pr.CIStatus() == "FAILURE" {
 		return "ci_failing"
 	}
-	switch pr.ReviewDecision {
-	case "CHANGES_REQUESTED":
+	if pr.ReviewDecision == "CHANGES_REQUESTED" {
 		return "changes_requested"
+	}
+	if pr.UnresolvedThreads > 0 {
+		return "unresolved"
+	}
+	switch pr.ReviewDecision {
 	case "APPROVED":
 		return "approved"
 	case "REVIEW_REQUIRED":
